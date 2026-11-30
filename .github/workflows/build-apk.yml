@@ -30,6 +30,11 @@ jobs:
           { [ -f project/settings.gradle ] || [ -f project/settings.gradle.kts ]; } \
             || { echo "ERROR: settings.gradle missing"; exit 1; }
 
+      - name: Fix Generators.kt for Android 14 and below
+        run: |
+          sed -i 's/random\.nextInt(10, 99)/10 + random.nextInt(90)/g' \
+            project/app/src/main/java/com/istratii/cryptonex/generator/Generators.kt
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
