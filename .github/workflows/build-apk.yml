@@ -26,7 +26,7 @@ jobs:
       - name: Check source archive
         shell: bash
         run: |
-          if [ ! -f "CRYPTONEX-v1-source-fixed-secure-random.zip" ]; then
+          if [ ! -f "CRYPTONEX-v1-biometric-fixed.zip" ]; then
             echo "ERROR: Source ZIP not found!"
             exit 1
           fi
@@ -40,7 +40,7 @@ jobs:
           rm -rf project
           mkdir -p project
 
-          unzip -o CRYPTONEX-v1-source-fixed-secure-random.zip -d project
+          unzip -o CRYPTONEX-v1-biometric-fixed.zip -d project
 
           echo "Project extracted successfully."
 
