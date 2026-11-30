@@ -30,10 +30,361 @@ jobs:
           { [ -f project/settings.gradle ] || [ -f project/settings.gradle.kts ]; } \
             || { echo "ERROR: settings.gradle missing"; exit 1; }
 
-      - name: Fix Generators.kt for Android 14 and below
+      - name: Apply fixes, copy buttons, optional biometrics, auto-language and refined icon
         run: |
           sed -i 's/random\.nextInt(10, 99)/10 + random.nextInt(90)/g' \
             project/app/src/main/java/com/istratii/cryptonex/generator/Generators.kt
+
+          cat << 'EOF' > project/app/src/main/res/drawable/ic_cryptonex.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#0B1220"
+                  android:strokeWidth="2.8"
+                  android:strokeColor="#27D9FF"
+                  android:strokeLineJoin="round"
+                  android:pathData="M54,22 L81.7,38 L81.7,70 L54,86 L26.3,70 L26.3,38 Z" />
+              <path
+                  android:fillColor="@android:color/transparent"
+                  android:strokeWidth="1.2"
+                  android:strokeColor="#5A27D9FF"
+                  android:strokeLineJoin="round"
+                  android:pathData="M54,28 L76.5,41 L76.5,67 L54,80 L31.5,67 L31.5,41 Z" />
+              <path
+                  android:fillColor="@android:color/transparent"
+                  android:strokeWidth="2.8"
+                  android:strokeColor="#27D9FF"
+                  android:strokeLineCap="round"
+                  android:pathData="M45,51 V44 A9,9 0 0,1 63,44 V51" />
+              <path
+                  android:fillColor="#0F1B2E"
+                  android:strokeWidth="2.6"
+                  android:strokeColor="#27D9FF"
+                  android:strokeLineJoin="round"
+                  android:pathData="M41,51 H67 A3,3 0 0,1 70,54 V67 A3,3 0 0,1 67,70 H41 A3,3 0 0,1 38,67 V54 A3,3 0 0,1 41,51 Z" />
+              <path
+                  android:fillColor="#27D9FF"
+                  android:pathData="M54,57 A2.6,2.6 0 1,0 54,62.2 A2.6,2.6 0 1,0 54,57 Z" />
+              <path
+                  android:strokeWidth="2.2"
+                  android:strokeColor="#27D9FF"
+                  android:strokeLineCap="round"
+                  android:pathData="M54,61 V65" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > project/app/src/main/java/com/istratii/cryptonex/MainActivity.kt
+          package com.istratii.cryptonex
+
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.Context
+          import android.os.Bundle
+          import android.widget.Toast
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.compose.setContent
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.biometric.BiometricManager
+          import androidx.biometric.BiometricPrompt
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.ContentCopy
+          import androidx.compose.material.icons.filled.Home
+          import androidx.compose.material.icons.filled.Lock
+          import androidx.compose.material.icons.filled.Security
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.core.content.ContextCompat
+          import androidx.fragment.app.FragmentActivity
+          import androidx.lifecycle.compose.collectAsStateWithLifecycle
+          import com.istratii.cryptonex.data.*
+          import com.istratii.cryptonex.generator.Generators
+          import com.istratii.cryptonex.security.KeystoreCipher
+          import kotlinx.coroutines.launch
+          import org.json.JSONObject
+          import java.util.Locale
+
+          private val CyberBlack = Color(0xFF03060D)
+          private val CyberCard = Color(0xFF0B1220)
+          private val NeonCyan = Color(0xFF27D9FF)
+          private val NeonPurple = Color(0xFF9B6CFF)
+
+          private fun isRu(): Boolean = Locale.getDefault().language.equals("ru", ignoreCase = true)
+          private fun tr(ru: String, en: String): String = if (isRu()) ru else en
+
+          private fun copyText(context: Context, label: String, text: String) {
+              val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+              clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+              Toast.makeText(context, tr("Скопировано", "Copied"), Toast.LENGTH_SHORT).show()
+          }
+
+          class MainActivity : FragmentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent { CyberthoneApp() }
+              }
+
+              fun authenticate(onSuccess: () -> Unit) {
+                  val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                          BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                  val canAuth = BiometricManager.from(this).canAuthenticate(authenticators)
+                  if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+                      Toast.makeText(
+                          this,
+                          tr("Настройте PIN или отпечаток в настройках телефона", "Set up a screen lock PIN or biometrics in phone settings"),
+                          Toast.LENGTH_LONG
+                      ).show()
+                      onSuccess()
+                      return
+                  }
+                  val executor = ContextCompat.getMainExecutor(this)
+                  val prompt = BiometricPrompt(this, executor, object : BiometricPrompt.AuthenticationCallback() {
+                      override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+                  })
+                  val info = BiometricPrompt.PromptInfo.Builder()
+                      .setTitle(tr("Разблокировать CRYPTONEX", "Unlock CRYPTONEX"))
+                      .setSubtitle(tr("Подтвердите доступ к защищённому хранилищу", "Confirm access to your encrypted vault"))
+                      .setAllowedAuthenticators(authenticators)
+                      .build()
+                  prompt.authenticate(info)
+              }
+          }
+
+          @Composable
+          private fun CyberthoneApp() {
+              val context = LocalContext.current
+              val prefs = remember { context.getSharedPreferences("cryptonex_prefs", Context.MODE_PRIVATE) }
+              val scope = rememberCoroutineScope()
+              val db = remember { CyberthoneDatabase.get(context) }
+              val cipher = remember { KeystoreCipher() }
+              val entries by db.vaultDao().observeAll().collectAsStateWithLifecycle(emptyList())
+              var screen by remember { mutableStateOf("home") }
+              var biometricEnabled by remember { mutableStateOf(prefs.getBoolean("biometric_enabled", false)) }
+              var unlocked by remember { mutableStateOf(!biometricEnabled) }
+              var password by remember { mutableStateOf(Generators.password(24, true)) }
+              var pin by remember { mutableStateOf(Generators.pin(6)) }
+              var usernames by remember { mutableStateOf(Generators.usernames("", "Cyberpunk")) }
+
+              MaterialTheme(colorScheme = darkColorScheme(background = CyberBlack, surface = CyberCard, primary = NeonCyan, secondary = NeonPurple)) {
+                  Scaffold(containerColor = CyberBlack, bottomBar = {
+                      NavigationBar(containerColor = CyberCard) {
+                          NavigationBarItem(screen == "home", { screen = "home" }, { Icon(Icons.Default.Home, null) }, label = { Text(tr("Главная", "Home")) })
+                          NavigationBarItem(screen == "vault", { screen = "vault" }, { Icon(Icons.Default.Lock, null) }, label = { Text(tr("Хранилище", "Vault")) })
+                          NavigationBarItem(screen == "settings", { screen = "settings" }, { Icon(Icons.Default.Security, null) }, label = { Text(tr("Защита", "Security")) })
+                      }
+                  }) { padding ->
+                      Box(Modifier.padding(padding).fillMaxSize()) {
+                          when (screen) {
+                              "vault" -> VaultScreen(
+                                  entries = entries,
+                                  unlocked = unlocked || !biometricEnabled,
+                                  biometricEnabled = biometricEnabled,
+                                  cipher = cipher,
+                                  dao = db.vaultDao(),
+                                  scope = scope,
+                                  lock = { unlocked = false },
+                                  authenticate = { (context as? MainActivity)?.authenticate { unlocked = true } },
+                                  back = { screen = "home" }
+                              )
+                              "settings" -> SettingsScreen(
+                                  biometricEnabled = biometricEnabled,
+                                  onToggleBiometric = { enabled ->
+                                      biometricEnabled = enabled
+                                      prefs.edit().putBoolean("biometric_enabled", enabled).apply()
+                                      unlocked = !enabled
+                                  }
+                              )
+                              else -> HomeScreen(
+                                  password = password,
+                                  newPassword = { password = Generators.password(it, true) },
+                                  pin = pin,
+                                  newPin = { pin = Generators.pin(it) },
+                                  usernames = usernames,
+                                  newNames = { words, style -> usernames = Generators.usernames(words, style) },
+                                  openVault = { screen = "vault" }
+                              )
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun Header(title: String, subtitle: String) = Column(Modifier.padding(20.dp)) {
+              Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = NeonCyan)
+              Text(subtitle, color = Color(0xFFB7C9D6))
+          }
+
+          @Composable
+          private fun HomeScreen(password: String, newPassword: (Int) -> Unit, pin: String, newPin: (Int) -> Unit, usernames: List<String>, newNames: (String, String) -> Unit, openVault: () -> Unit) {
+              val context = LocalContext.current
+              var passLength by remember { mutableIntStateOf(24) }
+              var pinLength by remember { mutableIntStateOf(6) }
+              var words by remember { mutableStateOf("") }
+              var style by remember { mutableStateOf("Cyberpunk") }
+              LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                  item { Header("CRYPTONEX", tr("Создавай. Храни. Защищай.", "Create. Store. Protect.")) }
+                  item { GeneratorCard(tr("🔐 Генератор паролей", "🔐 Password Generator")) {
+                      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                          Text(password, color = NeonCyan, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                          IconButton(onClick = { copyText(context, "Password", password) }) {
+                              Icon(Icons.Default.ContentCopy, contentDescription = tr("Копировать", "Copy"), tint = NeonCyan)
+                          }
+                      }
+                      Text(tr("Криптографически случайный пароль • высокая энтропия", "Cryptographically random • high entropy"), color = Color.LightGray)
+                      Slider(passLength.toFloat(), { passLength = it.toInt() }, valueRange = 12f..64f, steps = 51)
+                      Text(tr("Длина: $passLength", "Length: $passLength"))
+                      Button({ newPassword(passLength) }, Modifier.fillMaxWidth()) { Text(tr("Создать пароль", "Generate Password")) }
+                  } }
+                  item { GeneratorCard(tr("🔢 Генератор PIN-кодов", "🔢 PIN Generator")) {
+                      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                          Text(pin, color = NeonPurple, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                          IconButton(onClick = { copyText(context, "PIN", pin) }) {
+                              Icon(Icons.Default.ContentCopy, contentDescription = tr("Копировать", "Copy"), tint = NeonPurple)
+                          }
+                      }
+                      Slider(pinLength.toFloat(), { pinLength = it.toInt() }, valueRange = 4f..8f, steps = 3)
+                      Text(tr("Длина: $pinLength цифр", "Length: $pinLength digits"))
+                      Button({ newPin(pinLength) }, Modifier.fillMaxWidth()) { Text(tr("Создать PIN", "Generate PIN")) }
+                  } }
+                  item { GeneratorCard(tr("👤 Генератор имён аккаунтов", "👤 Username Generator")) {
+                      OutlinedTextField(words, { words = it }, Modifier.fillMaxWidth(), label = { Text(tr("Слова через запятую", "Words separated by comma")) }, placeholder = { Text(tr("музыка, космос, синий", "music, space, blue")) })
+                      Spacer(Modifier.height(8.dp))
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("Cyberpunk", "Business", "Neutral").forEach { FilterChip(style == it, { style = it }, { Text(it) }) } }
+                      Button({ newNames(words, style) }, Modifier.fillMaxWidth()) { Text(tr("Придумать имена", "Generate Usernames")) }
+                      usernames.forEach { name ->
+                          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                              Text(name, Modifier.weight(1f).padding(vertical = 3.dp), color = NeonCyan)
+                              IconButton(onClick = { copyText(context, "Username", name) }) {
+                                  Icon(Icons.Default.ContentCopy, contentDescription = tr("Копировать", "Copy"), tint = NeonCyan)
+                              }
+                          }
+                      }
+                      Text(tr("Доступность имени нужно проверить в выбранном сервисе.", "Check username availability on your target service."), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                  } }
+                  item { GeneratorCard(tr("🗝️ Защищённое хранилище", "🗝️ Encrypted Vault")) { Button(openVault, Modifier.fillMaxWidth()) { Text(tr("Открыть записи", "Open Entries")) } } }
+                  item { Text(tr("© 2026 Istratii • CRYPTONEX\nВсе данные создаются и хранятся локально на этом устройстве.", "© 2026 Istratii • CRYPTONEX\nAll data is created and stored locally on this device."), Modifier.padding(20.dp), color = Color.Gray) }
+              }
+          }
+
+          @Composable
+          private fun GeneratorCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+              Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), colors = CardDefaults.cardColors(containerColor = CyberCard)) {
+                  Column(Modifier.padding(16.dp)) {
+                      Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                      Spacer(Modifier.height(10.dp))
+                      content()
+                  }
+              }
+          }
+
+          @Composable
+          private fun VaultScreen(entries: List<VaultEntity>, unlocked: Boolean, biometricEnabled: Boolean, cipher: KeystoreCipher, dao: VaultDao, scope: kotlinx.coroutines.CoroutineScope, lock: () -> Unit, authenticate: () -> Unit, back: () -> Unit) {
+              val context = LocalContext.current
+              var service by remember { mutableStateOf("") }; var username by remember { mutableStateOf("") }; var email by remember { mutableStateOf("") }; var secret by remember { mutableStateOf("") }; var note by remember { mutableStateOf("") }
+              val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+                  if (uri != null) {
+                      val text = entries.joinToString("\n") { runCatching { cipher.decrypt(it.encryptedPayload) }.getOrDefault("[unavailable]") }
+                      context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write("CRYPTONEX Backup\n\n$text") }
+                  }
+              }
+              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                  Header(tr("🗝️ Защищённое хранилище", "🗝️ Encrypted Vault"), tr("Данные шифруются Android Keystore", "Encrypted via Android Keystore"))
+                  if (!unlocked) {
+                      Button(authenticate, Modifier.padding(horizontal = 16.dp).fillMaxWidth()) { Text(tr("Разблокировать (биометрия / PIN)", "Unlock (Biometrics / PIN)")) }
+                      Spacer(Modifier.height(12.dp))
+                  }
+                  if (unlocked) {
+                      OutlinedTextField(service, { service = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), label = { Text(tr("Сервис", "Service")) })
+                      OutlinedTextField(username, { username = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), label = { Text(tr("Имя аккаунта / логин", "Username / Login")) })
+                      OutlinedTextField(email, { email = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), label = { Text("Email") })
+                      OutlinedTextField(secret, { secret = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), label = { Text(tr("Пароль или PIN", "Password or PIN")) })
+                      OutlinedTextField(note, { note = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), label = { Text(tr("Заметка", "Note")) })
+                      Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          Button({
+                              val payload = JSONObject().apply { put("service", service); put("username", username); put("email", email); put("password", secret); put("note", note) }.toString()
+                              scope.launch { dao.insert(VaultEntity(encryptedPayload = cipher.encrypt(payload))); service = ""; username = ""; email = ""; secret = ""; note = "" }
+                          }) { Text(tr("Сохранить", "Save")) }
+                          OutlinedButton({ export.launch("CRYPTONEX_Backup.txt") }) { Text(tr("Экспорт", "Export")) }
+                      }
+                      entries.forEach { entry ->
+                          var expanded by remember(entry.id) { mutableStateOf(false) }
+                          val decrypted = remember(entry.id, expanded) {
+                              if (expanded) runCatching { JSONObject(cipher.decrypt(entry.encryptedPayload)) }.getOrNull() else null
+                          }
+                          Card(
+                              onClick = { expanded = !expanded },
+                              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                              colors = CardDefaults.cardColors(containerColor = Color(0xFF101C2E))
+                          ) {
+                              Column(Modifier.padding(12.dp)) {
+                                  Text(
+                                      if (expanded) tr("Запись • ${entry.id} (скрыть)", "Entry • ${entry.id} (hide)") else tr("Зашифрованная запись • ${entry.id} (открыть)", "Encrypted entry • ${entry.id} (open)"),
+                                      color = NeonCyan
+                                  )
+                                  if (expanded) {
+                                      Spacer(Modifier.height(6.dp))
+                                      if (decrypted != null) {
+                                          val savedPass = decrypted.optString("password")
+                                          Text("${tr("Сервис", "Service")}: ${decrypted.optString("service")}", color = Color.White)
+                                          Text("${tr("Логин", "Login")}: ${decrypted.optString("username")}", color = Color.White)
+                                          Text("Email: ${decrypted.optString("email")}", color = Color.White)
+                                          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                              Text("${tr("Пароль/PIN", "Password/PIN")}: $savedPass", color = NeonCyan, modifier = Modifier.weight(1f))
+                                              IconButton(onClick = { copyText(context, "Password", savedPass) }) {
+                                                  Icon(Icons.Default.ContentCopy, contentDescription = tr("Копировать", "Copy"), tint = NeonCyan)
+                                              }
+                                          }
+                                          Text("${tr("Заметка", "Note")}: ${decrypted.optString("note")}", color = Color.LightGray)
+                                      } else {
+                                          Text(tr("Не удалось расшифровать запись", "Unable to decrypt entry"), color = Color.Red)
+                                      }
+                                      TextButton(onClick = { scope.launch { dao.delete(entry) } }) {
+                                          Text(tr("Удалить", "Delete"), color = Color(0xFFFF6B6B))
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                      if (biometricEnabled) {
+                          OutlinedButton(lock, Modifier.padding(16.dp).fillMaxWidth()) { Text(tr("Заблокировать", "Lock")) }
+                      }
+                  }
+                  TextButton(back) { Text(tr("На главную", "Back to Home")) }
+              }
+          }
+
+          @Composable
+          private fun SettingsScreen(biometricEnabled: Boolean, onToggleBiometric: (Boolean) -> Unit) {
+              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                  Header(tr("🛡️ Настройки безопасности", "🛡️ Security Settings"), tr("Управление доступом к хранилищу", "Manage vault access"))
+                  GeneratorCard(tr("Блокировка хранилища", "Vault Lock")) {
+                      Text(tr("По желанию вы можете включить запрос отпечатка пальца или PIN-кода телефона перед открытием записей.", "Optionally require biometrics or your phone PIN before opening saved entries."))
+                      Spacer(Modifier.height(8.dp))
+                      Row(verticalAlignment = Alignment.CenterVertically) {
+                          Text(tr("Запрашивать биометрию / PIN", "Require Biometrics / PIN"))
+                          Spacer(Modifier.weight(1f))
+                          Switch(biometricEnabled, onToggleBiometric)
+                      }
+                  }
+                  GeneratorCard(tr("Рекомендации", "Recommendations")) {
+                      Text(tr("Используйте уникальный пароль для каждого сервиса, 2FA, passkey и аппаратный ключ. Бумажный список храните дома в закрытом месте.", "Use a unique password for every service, 2FA, passkeys, and hardware keys. Keep paper backups in a safe place."))
+                  }
+              }
+          }
+          EOF
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
