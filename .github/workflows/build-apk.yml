@@ -22,16 +22,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Проверка ZIP
+      # 2. Проверка ZIP и его целостности
       - name: Check source archive
         shell: bash
         run: |
-          if [ ! -f "CRYPTONEX-v1-biometric-fixed.zip" ]; then
+          if [ ! -f "CRYPTONEX-v1-setcontent-fixed.zip" ]; then
             echo "ERROR: Source ZIP not found!"
             exit 1
           fi
 
-          echo "Source archive found."
+          unzip -t CRYPTONEX-v1-setcontent-fixed.zip
+          echo "Source archive found and verified."
 
       # 3. Распаковка проекта
       - name: Extract CRYPTONEX project
@@ -40,7 +41,7 @@ jobs:
           rm -rf project
           mkdir -p project
 
-          unzip -o CRYPTONEX-v1-biometric-fixed.zip -d project
+          unzip -o CRYPTONEX-v1-setcontent-fixed.zip -d project
 
           echo "Project extracted successfully."
 
@@ -59,6 +60,12 @@ jobs:
           if [ ! -f "project/settings.gradle" ] && \
              [ ! -f "project/settings.gradle.kts" ]; then
             echo "ERROR: Gradle settings file not found!"
+            exit 1
+          fi
+
+          if [ -f "project/gradlew" ] && \
+             [ ! -f "project/gradle/wrapper/gradle-wrapper.properties" ]; then
+            echo "ERROR: Gradle Wrapper configuration missing!"
             exit 1
           fi
 
@@ -109,7 +116,8 @@ jobs:
       - name: Install Android SDK packages
         shell: bash
         run: |
-          yes | "$SDKMANAGER" --licenses || true
+          set -o pipefail
+          yes | "$SDKMANAGER" --licenses
 
           "$SDKMANAGER" \
             "platform-tools" \
@@ -118,40 +126,61 @@ jobs:
 
           echo "Android SDK packages installed."
 
-      # 8. Установка Gradle
+      # 8. Установка Gradle (если нет ./gradlew в проекте)
       - name: Set up Gradle 8.11.1
+        if: hashFiles('project/gradlew') == ''
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
 
-      # 9. Проверка версии Gradle
+      # 9. Проверка версии Gradle / Wrapper
       - name: Check Gradle
         working-directory: project
         shell: bash
         run: |
-          gradle --version
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew --version
+          else
+            gradle --version
+          fi
 
       # 10. Сборка APK
       - name: Build CRYPTONEX Debug APK
         working-directory: project
         shell: bash
         run: |
-          gradle :app:assembleDebug \
-            --no-daemon \
-            --stacktrace
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew :app:assembleDebug \
+              --no-daemon \
+              --stacktrace
+          else
+            gradle :app:assembleDebug \
+              --no-daemon \
+              --stacktrace
+          fi
 
       # 11. Проверка APK
       - name: Verify APK
         shell: bash
         run: |
-          APK="project/app/build/outputs/apk/debug/app-debug.apk"
+          DEFAULT_APK="project/app/build/outputs/apk/debug/app-debug.apk"
 
-          if [ ! -f "$APK" ]; then
+          if [ -f "$DEFAULT_APK" ]; then
+            APK="$DEFAULT_APK"
+          else
+            APK=$(find "project/app/build/outputs/apk" -type f -name "*-debug.apk" 2>/dev/null | head -n 1)
+          fi
+
+          if [ -z "$APK" ] || [ ! -f "$APK" ]; then
             echo "ERROR: APK was not generated!"
+            find "project/app/build/outputs" -maxdepth 4 -type f 2>/dev/null || true
             exit 1
           fi
 
-          echo "APK successfully generated."
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+          echo "APK successfully generated: $APK"
           ls -lh "$APK"
 
       # 12. Загрузка APK
@@ -159,6 +188,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CRYPTONEX-debug-apk
-          path: project/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.APK_PATH || 'project/app/build/outputs/apk/debug/app-debug.apk' }}
           if-no-files-found: error
           retention-days: 14
