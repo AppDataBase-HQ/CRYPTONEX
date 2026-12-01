@@ -1,14 +1,18 @@
+
 name: Build and Test CRYPTONEX APK
 
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
   build_and_test:
+    name: Build and Test
     runs-on: ubuntu-latest
     timeout-minutes: 60
+
     permissions:
       contents: read
 
@@ -17,235 +21,83 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Check and extract source archive
+        shell: bash
         run: |
-          ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
-          test -n "$ZIP_FILE" || { echo "ERROR: No ZIP archive found in repo"; ls -la; exit 1; }
+          set -e
+
+          ZIP_FILE=$(find . -maxdepth 1 -type f -name '*.zip' | sort | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No ZIP archive found in repository"
+            ls -la
+            exit 1
+          fi
+
           echo "Using archive: $ZIP_FILE"
+
           unzip -t -qq "$ZIP_FILE"
-          rm -rf project && mkdir project
+
+          rm -rf project
+          mkdir -p project
+
           unzip -q -o "$ZIP_FILE" -d project
-          [ -d project/app ] || { echo "ERROR: app/ not found"; find project -maxdepth 3; exit 1; }
-          { [ -f project/settings.gradle ] || [ -f project/settings.gradle.kts ]; } \
-            || { echo "ERROR: settings.gradle missing"; exit 1; }
 
-      - name: Apply SecureRandom generator, strict biometrics, sensitive clipboard & export warning
+          if [ ! -d project/app ]; then
+            echo "ERROR: app directory not found"
+            find project -maxdepth 4 -type d
+            exit 1
+          fi
+
+          if [ ! -f project/settings.gradle ] && [ ! -f project/settings.gradle.kts ]; then
+            echo "ERROR: settings.gradle or settings.gradle.kts not found"
+            exit 1
+          fi
+
+          echo "Source archive extracted successfully"
+
+      - name: List Kotlin source files
+        shell: bash
         run: |
-          python3 - << 'PYEOF'
-          import os, re, glob
+          set -e
 
-          all_kt = sorted(glob.glob("project/app/src/main/**/*.kt", recursive=True))
-          print("Kotlin files in archive:")
-          for fpath in all_kt:
-              print(" -", fpath)
-
-          def find_kt_optional(filename):
-              matches = [p for p in all_kt if os.path.basename(p) == filename]
-              if matches:
-                  print(f"Found {filename}: {matches[0]}")
-                  return matches[0]
-              print(f"Optional file not present: {filename} (skipping)")
-              return None
-
-          # 1. Remove old bitmap launcher icons if present
-          for p in glob.glob("project/app/src/main/res/mipmap-*/ic_launcher*.png"):
-              os.remove(p)
-
-          # 2. Vector launcher icon
-          os.makedirs("project/app/src/main/res/drawable", exist_ok=True)
-          with open("project/app/src/main/res/drawable/ic_cryptonex_fg.xml", "w", encoding="utf-8") as f:
-              f.write('''<vector xmlns:android="http://schemas.android.com/apk/res/android"
-              xmlns:aapt="http://schemas.android.com/aapt"
-              android:width="108dp"
-              android:height="108dp"
-              android:viewportWidth="108"
-              android:viewportHeight="108">
-              <path
-                  android:pathData="M54,22 C68,26 78,28 78,28 L78,51 C78,69 66,81 54,87 C42,81 30,69 30,51 L30,28 C30,28 40,26 54,22 Z"
-                  android:strokeWidth="2.4"
-                  android:strokeLineJoin="round">
-                  <aapt:attr name="android:fillColor">
-                      <gradient
-                          android:startX="30"
-                          android:startY="22"
-                          android:endX="78"
-                          android:endY="87"
-                          android:type="linear">
-                          <item android:offset="0" android:color="#10253A" />
-                          <item android:offset="1" android:color="#08121E" />
-                      </gradient>
-                  </aapt:attr>
-                  <aapt:attr name="android:strokeColor">
-                      <gradient
-                          android:startX="30"
-                          android:startY="22"
-                          android:endX="78"
-                          android:endY="87"
-                          android:type="linear">
-                          <item android:offset="0" android:color="#27D9FF" />
-                          <item android:offset="1" android:color="#1778D6" />
-                      </gradient>
-                  </aapt:attr>
-              </path>
-              <path
-                  android:pathData="M54,26.5 C65,29.8 73.5,31.5 73.5,31.5 L73.5,51 C73.5,66.2 63.5,76.8 54,82 C44.5,76.8 34.5,66.2 34.5,51 L34.5,31.5 C34.5,31.5 43,29.8 54,26.5 Z"
-                  android:fillColor="#00000000"
-                  android:strokeColor="#2A27D9FF"
-                  android:strokeWidth="1" />
-              <path
-                  android:pathData="M45.5,47 L45.5,41.5 C45.5,36.8 49.3,33 54,33 C58.7,33 62.5,36.8 62.5,41.5 L62.5,47"
-                  android:fillColor="#00000000"
-                  android:strokeWidth="3.6"
-                  android:strokeLineCap="round">
-                  <aapt:attr name="android:strokeColor">
-                      <gradient
-                          android:startX="45.5"
-                          android:startY="33"
-                          android:endX="62.5"
-                          android:endY="47"
-                          android:type="linear">
-                          <item android:offset="0" android:color="#6BF0FF" />
-                          <item android:offset="1" android:color="#1FB8FF" />
-                      </gradient>
-                  </aapt:attr>
-              </path>
-              <path
-                  android:pathData="M43,47 L65,47 C66.7,47 68,48.3 68,50 L68,64 C68,65.7 66.7,67 65,67 L43,67 C41.3,67 40,65.7 40,64 L40,50 C40,48.3 41.3,47 43,47 Z">
-                  <aapt:attr name="android:fillColor">
-                      <gradient
-                          android:startX="40"
-                          android:startY="47"
-                          android:endX="68"
-                          android:endY="67"
-                          android:type="linear">
-                          <item android:offset="0" android:color="#2EE0FF" />
-                          <item android:offset="1" android:color="#1778D6" />
-                      </gradient>
-                  </aapt:attr>
-              </path>
-              <path
-                  android:pathData="M54,53.8 m-2.3,0 a2.3,2.3 0 1,1 4.6,0 a2.3,2.3 0 1,1 -4.6,0"
-                  android:fillColor="#08121E" />
-              <path
-                  android:pathData="M52.6,55.5 L55.4,55.5 L55.9,61.5 L52.1,61.5 Z"
-                  android:fillColor="#08121E" />
-          </vector>''')
-
-          os.makedirs("project/app/src/main/res/mipmap-anydpi-v26", exist_ok=True)
-          values_xmls = glob.glob("project/app/src/main/res/values/*.xml")
-          has_bg_color = any(
-              'name="ic_launcher_background"' in open(vp, "r", encoding="utf-8", errors="ignore").read()
-              for vp in values_xmls
-          )
-          if not has_bg_color:
-              os.makedirs("project/app/src/main/res/values", exist_ok=True)
-              with open("project/app/src/main/res/values/cryptonex_colors.xml", "w", encoding="utf-8") as f:
-                  f.write('''<?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <color name="ic_launcher_background">#08121E</color>
-          </resources>
-          ''')
-              print("Created missing @color/ic_launcher_background")
-
-          adaptive_xml = '''<?xml version="1.0" encoding="utf-8"?>
-          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-              <background android:drawable="@color/ic_launcher_background" />
-              <foreground android:drawable="@drawable/ic_cryptonex_fg" />
-          </adaptive-icon>'''
-          for fn in ("ic_launcher.xml", "ic_launcher_round.xml"):
-              with open(f"project/app/src/main/res/mipmap-anydpi-v26/{fn}", "w", encoding="utf-8") as f:
-                  f.write(adaptive_xml)
-
-          # 3. Safely patch Generators.kt in-place (preserving exact method signatures & package)
-          gen_path = find_kt_optional("Generators.kt")
-          if gen_path:
-              with open(gen_path, "r", encoding="utf-8") as f:
-                  gc = f.read()
-
-              # Allow minimum password length of 8
-              gc_new = re.sub(r'coerceIn\(\s*12\s*,', 'coerceIn(8,', gc)
-              if gc_new != gc:
-                  gc = gc_new
-                  print("Updated Generators.kt password min length to 8")
-
-              # Ensure SecureRandom is freshly seeded with hardware + nanosecond entropy
-              if "SecureRandom()" in gc and "System.nanoTime()" not in gc:
-                  gc = gc.replace(
-                      "SecureRandom()",
-                      "SecureRandom().apply { setSeed(java.nio.ByteBuffer.allocate(16).putLong(System.nanoTime()).putLong(android.os.SystemClock.elapsedRealtimeNanos()).array()) }",
-                      1
-                  )
-                  print("Enhanced SecureRandom seeding in Generators.kt")
-
-              with open(gen_path, "w", encoding="utf-8") as f:
-                  f.write(gc)
-
-          # 4. Universal safe patches across all Kotlin files
-          for kt_file in all_kt:
-              with open(kt_file, "r", encoding="utf-8") as f:
-                  content = f.read()
-              orig = content
-
-              # 4a. Password length slider minimum -> 8f
-              content = re.sub(r'valueRange\s*=\s*12f\s*\.\.\s*(\d+f)', r'valueRange = 8f..\1', content)
-
-              # 4b. Fresh password / PIN / username generation on every app launch (avoid stale rememberSaveable)
-              content = re.sub(
-                  r'var\s+(password|pin|generatedPassword|generatedPin)\s+by\s+rememberSaveable\s*\{',
-                  r'var \1 by remember {',
-                  content
-              )
-
-              # 4c. Remove biometric bypass (never call onSuccess() when BIOMETRIC_SUCCESS check fails)
-              bio_bypass_pattern = re.compile(
-                  r'(if\s*\([^)]*BIOMETRIC_SUCCESS\)\s*\{[\s\S]*?Toast\.makeText[\s\S]*?\.show\(\)\s*\n)\s*onSuccess\(\)\s*\n(\s*return\s*\n\s*\})'
-              )
-              if bio_bypass_pattern.search(content):
-                  content = bio_bypass_pattern.sub(r'\1\2', content)
-                  print(f"Removed biometric bypass onSuccess() in {kt_file}")
-
-              # 4d. Auto-detect system language if default is hardcoded to EN
-              if 'var lang by rememberSaveable { mutableStateOf(AppLanguage.EN) }' in content:
-                  content = content.replace(
-                      'var lang by rememberSaveable { mutableStateOf(AppLanguage.EN) }',
-                      '''var lang by rememberSaveable {
-                          mutableStateOf(
-                              when (java.util.Locale.getDefault().language.lowercase()) {
-                                  "ru" -> AppLanguage.RU
-                                  "ro", "mo" -> AppLanguage.RO
-                                  "it" -> AppLanguage.IT
-                                  else -> AppLanguage.EN
-                              }
-                          )
-                      }'''
-                  )
-                  print(f"Enabled auto-language detection in {kt_file}")
-
-              if content != orig:
-                  with open(kt_file, "w", encoding="utf-8") as f:
-                      f.write(content)
-                  print(f"Saved updates to {kt_file}")
-          PYEOF
+          find project/app/src/main -type f -name '*.kt' -print
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
-          distribution: 'temurin'
+          distribution: temurin
 
-      - name: Accept licenses and install SDK packages
+      - name: Accept Android SDK licenses and install packages
+        shell: bash
         run: |
-          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          set -e
 
-      - name: Set up Gradle 8.11.1
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -f "$SDKMANAGER" ]; then
+            echo "ERROR: Android SDK manager not found"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+
+          "$SDKMANAGER" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
 
       - name: Build debug APK
         working-directory: project
+        shell: bash
         run: |
+          set -e
+
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
             ./gradlew assembleDebug --no-daemon
@@ -253,20 +105,44 @@ jobs:
             gradle assembleDebug --no-daemon
           fi
 
-      - name: Upload APK
+          echo "Build completed"
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -e
+
+          APK=$(find project/app/build/outputs/apk/debug \
+            -type f -name '*.apk' | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK was not generated"
+            exit 1
+          fi
+
+          echo "APK generated: $APK"
+          ls -lh "$APK"
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: CRYPTONEX-debug-apk
           path: project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 14
 
       - name: Enable KVM for Android Emulator
+        shell: bash
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          set -e
+
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run Cloud Emulator & Monkey Stress Test
+      - name: Run Android Emulator and Monkey Stress Test
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -275,63 +151,118 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+
           script: |
-            mkdir -p test-results
-            APK=$(find project/app/build/outputs/apk/debug -name '*.apk' -type f | head -n 1)
-            test -n "$APK" || { echo "ERROR: APK not found"; exit 1; }
-            adb install -r "$APK"
-            adb logcat -c
-            adb shell monkey -p com.istratii.cryptonex -c android.intent.category.LAUNCHER 1
-            sleep 6
-            APP_PID=$(adb shell pidof com.istratii.cryptonex || true)
-            echo "CRYPTONEX PID after launch: $APP_PID"
-            test -n "$APP_PID" || { echo "ERROR: CRYPTONEX failed to start"; adb logcat -d > test-results/logcat.txt; exit 1; }
-            adb exec-out screencap -p > test-results/01_launch.png
-            set +e
-            adb shell monkey -p com.istratii.cryptonex --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 150 > test-results/monkey.log 2>&1
-            MONKEY_EXIT=$?
             set -e
-            sleep 3
-            adb exec-out screencap -p > test-results/02_after_stress_test.png
-            adb logcat -d > test-results/logcat.txt
-            echo "Monkey exit code: $MONKEY_EXIT"
-            APP_PID_AFTER=$(adb shell pidof com.istratii.cryptonex || true)
-            echo "CRYPTONEX PID after stress test: $APP_PID_AFTER"
-            if [ "$MONKEY_EXIT" -ne 0 ]; then
-              echo "ERROR: Monkey stress test exited with code $MONKEY_EXIT"
-              tail -n 40 test-results/monkey.log
+
+            mkdir -p test-results
+
+            APK=$(find project/app/build/outputs/apk/debug \
+              -type f -name '*.apk' | head -n 1)
+
+            if [ -z "$APK" ]; then
+              echo "ERROR: APK not found"
               exit 1
             fi
+
+            adb install -r "$APK"
+
+            adb logcat -c
+
+            adb shell monkey \
+              -p com.istratii.cryptonex \
+              -c android.intent.category.LAUNCHER 1
+
+            sleep 6
+
+            APP_PID=$(adb shell pidof com.istratii.cryptonex || true)
+
+            echo "CRYPTONEX PID after launch: $APP_PID"
+
+            if [ -z "$APP_PID" ]; then
+              echo "ERROR: CRYPTONEX failed to start"
+              adb logcat -d > test-results/logcat.txt
+              exit 1
+            fi
+
+            adb exec-out screencap -p \
+              > test-results/01_launch.png
+
+            set +e
+
+            adb shell monkey \
+              -p com.istratii.cryptonex \
+              --pct-syskeys 0 \
+              --pct-appswitch 0 \
+              --throttle 100 \
+              -v 150 \
+              > test-results/monkey.log 2>&1
+
+            MONKEY_EXIT=$?
+
+            set -e
+
+            echo "Monkey exit code: $MONKEY_EXIT"
+
+            sleep 3
+
+            APP_PID_AFTER=$(adb shell pidof com.istratii.cryptonex || true)
+
+            echo "CRYPTONEX PID after stress test: $APP_PID_AFTER"
+
+            adb exec-out screencap -p \
+              > test-results/02_after_stress_test.png
+
+            adb logcat -d > test-results/logcat.txt
+
+            if [ "$MONKEY_EXIT" -ne 0 ]; then
+              echo "ERROR: Monkey stress test failed"
+              tail -n 50 test-results/monkey.log
+              exit 1
+            fi
+
             if [ -z "$APP_PID_AFTER" ]; then
               echo "ERROR: CRYPTONEX stopped after stress test"
               exit 1
             fi
 
-      - name: Check Logs for App Crashes
+            echo "Emulator stress test completed"
+
+      - name: Check application crash logs
         if: always()
+        shell: bash
         run: |
           if [ ! -f test-results/logcat.txt ]; then
-            echo "Skipping crash check: emulator test did not run."
+            echo "No logcat file available"
             exit 0
           fi
-          if grep -A 30 "FATAL EXCEPTION" test-results/logcat.txt | grep -q "com.istratii.cryptonex"; then
-            echo "CRASH DETECTED IN CRYPTONEX!"
-            grep -A 30 "FATAL EXCEPTION" test-results/logcat.txt
+
+          if grep -A 40 "FATAL EXCEPTION" test-results/logcat.txt \
+            | grep -q "com.istratii.cryptonex"; then
+
+            echo "CRASH DETECTED IN CRYPTONEX"
+
+            grep -A 40 "FATAL EXCEPTION" test-results/logcat.txt
+
             exit 1
           fi
-          echo "CRYPTONEX passed cloud emulator test without crashes!"
 
-      - name: Upload Test Screenshots & Logs
+          echo "No CRYPTONEX fatal exception found"
+
+      - name: Upload test screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: CRYPTONEX-test-report
           path: test-results/
+          if-no-files-found: warn
           retention-days: 14
 
   release:
+    name: Publish Release
     needs: build_and_test
     runs-on: ubuntu-latest
+
     permissions:
       contents: write
 
@@ -342,9 +273,26 @@ jobs:
           name: CRYPTONEX-debug-apk
           path: verified-apk
 
-      - name: Publish verified APK to Releases
+      - name: Verify downloaded APK
+        shell: bash
+        run: |
+          set -e
+
+          APK=$(find verified-apk -type f -name '*.apk' | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: Verified APK not found"
+            exit 1
+          fi
+
+          echo "Ready to publish: $APK"
+          ls -lh "$APK"
+
+      - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: CRYPTONEX v1.0.0 — Offline Password & Vault
+          tag_name: v1.0.${{ github.run_number }}
+          name: CRYPTONEX v1.0.${{ github.run_number }} — Offline Password & Vault
           files: verified-apk/*.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: true
