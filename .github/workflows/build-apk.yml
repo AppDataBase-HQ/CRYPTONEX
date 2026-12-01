@@ -2,38 +2,136 @@ name: Build and Test CRYPTONEX APK
 
 on:
   push:
-    branches: [main]
+    branches: [ main ]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
-    name: Build & Test Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          lfs: true  # уберите, если ZIP не в LFS
 
       - name: Check and extract source archive
         run: |
-          test -f CRYPTONEX-v1-setcontent-fixed.zip || { echo "ERROR: ZIP not found"; exit 1; }
-          unzip -t -qq CRYPTONEX-v1-setcontent-fixed.zip
+          ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
+          test -n "$ZIP_FILE" || { echo "ERROR: No ZIP archive found in repo"; ls -la; exit 1; }
+          echo "Using archive: $ZIP_FILE"
+          unzip -t -qq "$ZIP_FILE"
           rm -rf project && mkdir project
-          unzip -q -o CRYPTONEX-v1-setcontent-fixed.zip -d project
+          unzip -q -o "$ZIP_FILE" -d project
           [ -d project/app ] || { echo "ERROR: app/ not found"; find project -maxdepth 3; exit 1; }
           { [ -f project/settings.gradle ] || [ -f project/settings.gradle.kts ]; } \
             || { echo "ERROR: settings.gradle missing"; exit 1; }
 
       - name: Apply SecureRandom fresh generation on launch, copy buttons, optional biometrics, auto-language and refined icon
         run: |
-          cat << 'EOF' > project/app/src/main/java/com/istratii/cryptonex/generator/Generators.kt
-          package com.istratii.cryptonex.generator
+          python3 - << 'PYEOF'
+          import os, re, glob
+
+          # 1. Remove launcher icon bitmap PNGs if present
+          for p in glob.glob("project/app/src/main/res/mipmap-*/ic_launcher*.png"):
+              os.remove(p)
+
+          # 2. Vector launcher icon
+          os.makedirs("project/app/src/main/res/drawable", exist_ok=True)
+          with open("project/app/src/main/res/drawable/ic_cryptonex_fg.xml", "w", encoding="utf-8") as f:
+              f.write('''<vector xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:aapt="http://schemas.android.com/aapt"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:pathData="M54,22 C68,26 78,28 78,28 L78,51 C78,69 66,81 54,87 C42,81 30,69 30,51 L30,28 C30,28 40,26 54,22 Z"
+                  android:strokeWidth="2.4"
+                  android:strokeLineJoin="round">
+                  <aapt:attr name="android:fillColor">
+                      <gradient
+                          android:startX="30"
+                          android:startY="22"
+                          android:endX="78"
+                          android:endY="87"
+                          android:type="linear">
+                          <item android:offset="0" android:color="#10253A" />
+                          <item android:offset="1" android:color="#08121E" />
+                      </gradient>
+                  </aapt:attr>
+                  <aapt:attr name="android:strokeColor">
+                      <gradient
+                          android:startX="30"
+                          android:startY="22"
+                          android:endX="78"
+                          android:endY="87"
+                          android:type="linear">
+                          <item android:offset="0" android:color="#27D9FF" />
+                          <item android:offset="1" android:color="#1778D6" />
+                      </gradient>
+                  </aapt:attr>
+              </path>
+              <path
+                  android:pathData="M54,26.5 C65,29.8 73.5,31.5 73.5,31.5 L73.5,51 C73.5,66.2 63.5,76.8 54,82 C44.5,76.8 34.5,66.2 34.5,51 L34.5,31.5 C34.5,31.5 43,29.8 54,26.5 Z"
+                  android:fillColor="#00000000"
+                  android:strokeColor="#2A27D9FF"
+                  android:strokeWidth="1" />
+              <path
+                  android:pathData="M45.5,47 L45.5,41.5 C45.5,36.8 49.3,33 54,33 C58.7,33 62.5,36.8 62.5,41.5 L62.5,47"
+                  android:fillColor="#00000000"
+                  android:strokeWidth="3.6"
+                  android:strokeLineCap="round">
+                  <aapt:attr name="android:strokeColor">
+                      <gradient
+                          android:startX="45.5"
+                          android:startY="33"
+                          android:endX="62.5"
+                          android:endY="47"
+                          android:type="linear">
+                          <item android:offset="0" android:color="#6BF0FF" />
+                          <item android:offset="1" android:color="#1FB8FF" />
+                      </gradient>
+                  </aapt:attr>
+              </path>
+              <path
+                  android:pathData="M43,47 L65,47 C66.7,47 68,48.3 68,50 L68,64 C68,65.7 66.7,67 65,67 L43,67 C41.3,67 40,65.7 40,64 L40,50 C40,48.3 41.3,47 43,47 Z">
+                  <aapt:attr name="android:fillColor">
+                      <gradient
+                          android:startX="40"
+                          android:startY="47"
+                          android:endX="68"
+                          android:endY="67"
+                          android:type="linear">
+                          <item android:offset="0" android:color="#2EE0FF" />
+                          <item android:offset="1" android:color="#1778D6" />
+                      </gradient>
+                  </aapt:attr>
+              </path>
+              <path
+                  android:pathData="M54,53.8 m-2.3,0 a2.3,2.3 0 1,1 4.6,0 a2.3,2.3 0 1,1 -4.6,0"
+                  android:fillColor="#08121E" />
+              <path
+                  android:pathData="M52.6,55.5 L55.4,55.5 L55.9,61.5 L52.1,61.5 Z"
+                  android:fillColor="#08121E" />
+          </vector>''')
+
+          os.makedirs("project/app/src/main/res/mipmap-anydpi-v26", exist_ok=True)
+          adaptive_xml = '''<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_cryptonex_fg" />
+          </adaptive-icon>'''
+          for fn in ("ic_launcher.xml", "ic_launcher_round.xml"):
+              with open(f"project/app/src/main/res/mipmap-anydpi-v26/{fn}", "w", encoding="utf-8") as f:
+                  f.write(adaptive_xml)
+
+          # 3. Cryptographically strong Generators.kt (fresh entropy on every device & app launch, no duplicate words)
+          gen_path = "project/app/src/main/java/com/istratii/cryptonex/domain/Generators.kt"
+          with open(gen_path, "w", encoding="utf-8") as f:
+              f.write('''package com.istratii.cryptonex.domain
 
           import android.os.SystemClock
           import java.nio.ByteBuffer
@@ -41,489 +139,559 @@ jobs:
           import java.util.UUID
 
           object Generators {
-              private const val UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
-              private const val LOWER = "abcdefghijkmnopqrstuvwxyz"
-              private const val DIGITS = "23456789"
-              private const val SYMBOLS = "!@#$%^&*_-+=?"
+
+              private const val UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+              private const val LOWER = "abcdefghijklmnopqrstuvwxyz"
+              private const val DIGITS = "0123456789"
+              private const val SYMBOLS = "!@#$%^&*()-_=+[]{}<>?"
+              private const val AMBIGUOUS = "0O1lI"
+
+              private val baseRandom = SecureRandom()
 
               private fun freshRandom(): SecureRandom {
-                  val sr = SecureRandom()
-                  val entropy = ByteBuffer.allocate(32)
+                  val uuid = UUID.randomUUID()
+                  val extra = ByteBuffer.allocate(32)
                       .putLong(System.nanoTime())
                       .putLong(SystemClock.elapsedRealtimeNanos())
-                      .putLong(UUID.randomUUID().mostSignificantBits)
-                      .putLong(UUID.randomUUID().leastSignificantBits)
+                      .putLong(uuid.mostSignificantBits)
+                      .putLong(uuid.leastSignificantBits)
                       .array()
-                  sr.setSeed(entropy)
-                  return sr
+                  val seed = ByteArray(48)
+                  baseRandom.nextBytes(seed)
+                  for (i in extra.indices) {
+                      seed[i] = (seed[i].toInt() xor extra[i].toInt()).toByte()
+                  }
+                  return SecureRandom(seed)
               }
 
-              fun password(length: Int = 24, includeSymbols: Boolean = true): String {
-                  val random = freshRandom()
-                  val safeLen = length.coerceIn(12, 64)
-                  val pools = mutableListOf(UPPER, LOWER, DIGITS)
-                  if (includeSymbols) pools.add(SYMBOLS)
-                  val allChars = pools.joinToString("")
-
-                  val chars = mutableListOf<Char>()
-                  pools.forEach { pool ->
-                      chars.add(pool[random.nextInt(pool.length)])
-                  }
-                  while (chars.size < safeLen) {
-                      chars.add(allChars[random.nextInt(allChars.length)])
-                  }
-                  for (i in chars.lastIndex downTo 1) {
-                      val j = random.nextInt(i + 1)
-                      val tmp = chars[i]
-                      chars[i] = chars[j]
-                      chars[j] = tmp
-                  }
-                  return chars.joinToString("")
+              private fun filter(chars: String, excludeAmbiguous: Boolean): String {
+                  return if (!excludeAmbiguous) chars else chars.filterNot { it in AMBIGUOUS }
               }
 
-              fun pin(length: Int = 6): String {
-                  val random = freshRandom()
-                  val safeLen = length.coerceIn(4, 12)
-                  return (1..safeLen)
-                      .map { ('0' + random.nextInt(10)) }
-                      .joinToString("")
+              fun generatePassword(
+                  length: Int,
+                  useUpper: Boolean,
+                  useLower: Boolean,
+                  useDigits: Boolean,
+                  useSymbols: Boolean,
+                  excludeAmbiguous: Boolean
+              ): String {
+                  val rnd = freshRandom()
+                  val pools = mutableListOf<String>()
+                  if (useUpper) pools += filter(UPPER, excludeAmbiguous)
+                  if (useLower) pools += filter(LOWER, excludeAmbiguous)
+                  if (useDigits) pools += filter(DIGITS, excludeAmbiguous)
+                  if (useSymbols) pools += filter(SYMBOLS, excludeAmbiguous)
+
+                  val activePools = pools.filter { it.isNotEmpty() }.ifEmpty {
+                      listOf(filter(LOWER, excludeAmbiguous), filter(DIGITS, excludeAmbiguous))
+                  }
+
+                  val safeLength = length.coerceIn(6, 64)
+                  val allChars = activePools.joinToString("")
+                  val result = mutableListOf<Char>()
+
+                  for (pool in activePools) {
+                      if (result.size < safeLength) {
+                          result += pool[rnd.nextInt(pool.length)]
+                      }
+                  }
+                  while (result.size < safeLength) {
+                      result += allChars[rnd.nextInt(allChars.length)]
+                  }
+                  for (i in result.lastIndex downTo 1) {
+                      val j = rnd.nextInt(i + 1)
+                      val tmp = result[i]
+                      result[i] = result[j]
+                      result[j] = tmp
+                  }
+                  return result.joinToString("")
               }
 
-              fun usernames(customWords: String = "", style: String = "Cyberpunk"): List<String> {
-                  val random = freshRandom()
-                  val userTokens = customWords
-                      .split(",", " ", ";", "\n", "\t")
+              fun generatePin(length: Int, avoidRepeats: Boolean = true): String {
+                  val rnd = freshRandom()
+                  val safeLength = length.coerceIn(4, 12)
+                  val digits = mutableListOf<Char>()
+                  while (digits.size < safeLength) {
+                      val candidate = DIGITS[rnd.nextInt(DIGITS.length)]
+                      if (avoidRepeats && digits.isNotEmpty() && digits.last() == candidate) {
+                          continue
+                      }
+                      digits += candidate
+                  }
+                  return digits.joinToString("")
+              }
+
+              fun generateUsernames(
+                  keywordsInput: String,
+                  style: UsernameStyle,
+                  count: Int = 8
+              ): List<String> {
+                  val rnd = freshRandom()
+                  val userWords = keywordsInput
+                      .split(",", " ", ";", "\n")
                       .map { it.trim().lowercase().replace(Regex("[^a-z0-9]"), "") }
-                      .filter { it.length >= 2 }
+                      .filter { it.isNotBlank() }
                       .distinct()
 
-                  val stylePool = when (style.lowercase()) {
-                      "business" -> listOf("prime", "core", "direct", "atlas", "global", "vertex", "pro", "summit", "craft", "apex")
-                      "neutral" -> listOf("cloud", "river", "north", "echo", "stone", "light", "wave", "sky", "field", "path")
-                      else -> listOf("nova", "orbit", "vector", "forge", "signal", "cipher", "nexus", "pulse", "neon", "ghost", "grid", "byte")
+                  val styleWords = when (style) {
+                      UsernameStyle.CYBERPUNK -> listOf(
+                          "cyber", "neon", "ghost", "zero", "byte", "matrix", "shadow", "vault",
+                          "pulse", "node", "hex", "cipher", "nova", "orbit", "vector", "signal",
+                          "nexus", "phantom", "quant", "forge", "core", "zenith", "echo", "glitch"
+                      )
+                      UsernameStyle.BUSINESS -> listOf(
+                          "pro", "prime", "studio", "craft", "core", "labs", "direct", "global",
+                          "works", "hub", "group", "cloud", "logic", "point", "base", "flow",
+                          "smart", "trust", "crest", "apex", "vision", "link", "desk", "corp"
+                      )
+                      UsernameStyle.NEUTRAL -> listOf(
+                          "blue", "sky", "north", "atlas", "echo", "pixel", "wave", "drift",
+                          "stone", "lumen", "spark", "ridge", "amber", "crest", "flint", "solis",
+                          "terra", "aero", "mint", "frost", "cedar", "river", "cloud", "horizon"
+                      )
                   }
 
                   val result = linkedSetOf<String>()
                   var attempts = 0
-                  while (result.size < 8 && attempts < 80) {
+                  while (result.size < count && attempts < 200) {
                       attempts++
-                      val first = if (userTokens.isNotEmpty() && random.nextBoolean()) {
-                          userTokens[random.nextInt(userTokens.size)]
+                      val first = if (userWords.isNotEmpty() && (styleWords.isEmpty() || rnd.nextBoolean())) {
+                          userWords[rnd.nextInt(userWords.size)]
                       } else {
-                          stylePool[random.nextInt(stylePool.size)]
+                          styleWords[rnd.nextInt(styleWords.size)]
                       }
 
-                      val secondCandidates = (userTokens + stylePool).filter { it != first }.distinct()
-                      val second = if (secondCandidates.isNotEmpty()) {
-                          secondCandidates[random.nextInt(secondCandidates.size)]
+                      val secondPool = styleWords.filter { it != first }.ifEmpty { styleWords }
+                      val second = if (userWords.size > 1 && rnd.nextInt(3) == 0) {
+                          val altUser = userWords.filter { it != first }
+                          if (altUser.isNotEmpty()) altUser[rnd.nextInt(altUser.size)]
+                          else secondPool[rnd.nextInt(secondPool.size)]
                       } else {
-                          stylePool[random.nextInt(stylePool.size)]
+                          secondPool[rnd.nextInt(secondPool.size)]
                       }
 
-                      val num = 10 + random.nextInt(90)
-                      val candidate = when (style.lowercase()) {
-                          "business" -> "${first}.${second}${num}"
-                          "neutral" -> "${first}_${second}${num}"
-                          else -> "${first}_${second}${num}"
+                      val sep = when (rnd.nextInt(3)) {
+                          0 -> "_"
+                          1 -> "."
+                          else -> ""
                       }
-                      result.add(candidate)
+                      val suffix = (10 + rnd.nextInt(90)).toString()
+                      result += "$first$sep$second$suffix"
                   }
                   return result.toList()
               }
           }
-          EOF
+          ''')
 
-          cat << 'EOF' > project/app/src/main/res/drawable/ic_cryptonex.xml
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="108dp"
-              android:height="108dp"
-              android:viewportWidth="108"
-              android:viewportHeight="108">
-              <path
-                  android:fillColor="#0B1220"
-                  android:strokeWidth="2.8"
-                  android:strokeColor="#27D9FF"
-                  android:strokeLineJoin="round"
-                  android:pathData="M54,22 L81.7,38 L81.7,70 L54,86 L26.3,70 L26.3,38 Z" />
-              <path
-                  android:fillColor="@android:color/transparent"
-                  android:strokeWidth="1.2"
-                  android:strokeColor="#5A27D9FF"
-                  android:strokeLineJoin="round"
-                  android:pathData="M54,28 L76.5,41 L76.5,67 L54,80 L31.5,67 L31.5,41 Z" />
-              <path
-                  android:fillColor="@android:color/transparent"
-                  android:strokeWidth="2.8"
-                  android:strokeColor="#27D9FF"
-                  android:strokeLineCap="round"
-                  android:pathData="M45,51 V44 A9,9 0 0,1 63,44 V51" />
-              <path
-                  android:fillColor="#0F1B2E"
-                  android:strokeWidth="2.6"
-                  android:strokeColor="#27D9FF"
-                  android:strokeLineJoin="round"
-                  android:pathData="M41,51 H67 A3,3 0 0,1 70,54 V67 A3,3 0 0,1 67,70 H41 A3,3 0 0,1 38,67 V54 A3,3 0 0,1 41,51 Z" />
-              <path
-                  android:fillColor="#27D9FF"
-                  android:pathData="M54,57 A2.6,2.6 0 1,0 54,62.2 A2.6,2.6 0 1,0 54,57 Z" />
-              <path
-                  android:strokeWidth="2.2"
-                  android:strokeColor="#27D9FF"
-                  android:strokeLineCap="round"
-                  android:pathData="M54,61 V65" />
-          </vector>
-          EOF
+          # 4. Strings.kt: remove hardcoded English fallback from default Strings() and add Vault strings
+          strings_path = "project/app/src/main/java/com/istratii/cryptonex/i18n/Strings.kt"
+          with open(strings_path, "r", encoding="utf-8") as f:
+              st = f.read()
 
-          cat << 'EOF' > project/app/src/main/java/com/istratii/cryptonex/MainActivity.kt
-          package com.istratii.cryptonex
+          st = re.sub(
+              r'data class Strings\([\s\S]*?\n\)',
+              '''data class Strings(
+              val appName: String,
+              val subtitle: String,
+              val passwordTab: String,
+              val pinTab: String,
+              val usernameTab: String,
+              val length: String,
+              val uppercase: String,
+              val lowercase: String,
+              val numbers: String,
+              val symbols: String,
+              val excludeAmbiguous: String,
+              val generate: String,
+              val copy: String,
+              val save: String,
+              val copied: String,
+              val saved: String,
+              val strength: String,
+              val weak: String,
+              val medium: String,
+              val strong: String,
+              val veryStrong: String,
+              val vaultTitle: String,
+              val openVault: String,
+              val unlockPrompt: String,
+              val unlockSubtitle: String,
+              val noBiometrics: String,
+              val emptyVault: String,
+              val delete: String,
+              val keywordsHint: String,
+              val styleCyberpunk: String,
+              val styleBusiness: String,
+              val styleNeutral: String,
+              val generateNames: String,
+              val availabilityHint: String,
+              val offlineNotice: String,
+              val disclaimer: String,
+              val language: String,
+              val titleLabel: String,
+              val cancel: String,
+              val exportCsv: String,
+              val exportedCsv: String,
+              val close: String,
+              val openWithoutLock: String
+          )''',
+              st,
+              count=1
+          )
 
-          import android.content.ClipData
-          import android.content.ClipboardManager
-          import android.content.Context
-          import android.os.Bundle
-          import android.widget.Toast
-          import androidx.activity.compose.rememberLauncherForActivityResult
-          import androidx.activity.compose.setContent
-          import androidx.activity.result.contract.ActivityResultContracts
-          import androidx.biometric.BiometricManager
-          import androidx.biometric.BiometricPrompt
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.lazy.LazyColumn
-          import androidx.compose.foundation.rememberScrollState
-          import androidx.compose.foundation.verticalScroll
-          import androidx.compose.material.icons.Icons
-          import androidx.compose.material.icons.filled.ContentCopy
-          import androidx.compose.material.icons.filled.Home
-          import androidx.compose.material.icons.filled.Lock
-          import androidx.compose.material.icons.filled.Security
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Alignment
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.graphics.Color
-          import androidx.compose.ui.platform.LocalContext
-          import androidx.compose.ui.text.font.FontWeight
-          import androidx.compose.ui.unit.dp
-          import androidx.core.content.ContextCompat
-          import androidx.fragment.app.FragmentActivity
-          import androidx.lifecycle.compose.collectAsStateWithLifecycle
-          import com.istratii.cryptonex.data.*
-          import com.istratii.cryptonex.generator.Generators
-          import com.istratii.cryptonex.security.KeystoreCipher
-          import kotlinx.coroutines.launch
-          import org.json.JSONObject
-          import java.util.Locale
+          st = st.replace(
+              'disclaimer = "Avoid sequential digits like 1234 or birth years."\n    )',
+              'disclaimer = "Avoid sequential digits like 1234 or birth years.",\n        close = "Close",\n        openWithoutLock = "Open without lock"\n    )'
+          )
+          st = st.replace(
+              'disclaimer = "Избегайте простых комбинаций вроде 1234 или года рождения."\n    )',
+              'disclaimer = "Избегайте простых комбинаций вроде 1234 или года рождения.",\n        close = "Закрыть",\n        openWithoutLock = "Открыть без блокировки"\n    )'
+          )
+          st = st.replace(
+              'disclaimer = "Evitați secvențe simple precum 1234 sau anul nașterii."\n    )',
+              'disclaimer = "Evitați secvențe simple precum 1234 sau anul nașterii.",\n        close = "Închide",\n        openWithoutLock = "Deschide fără blocare"\n    )'
+          )
+          st = st.replace(
+              'disclaimer = "Evita sequenze semplici come 1234 o l’anno di nascita."\n    )',
+              'disclaimer = "Evita sequenze semplici come 1234 o l’anno di nascita.",\n        close = "Chiudi",\n        openWithoutLock = "Apri senza blocco"\n    )'
+          )
 
-          private val CyberBlack = Color(0xFF03060D)
-          private val CyberCard = Color(0xFF0B1220)
-          private val NeonCyan = Color(0xFF27D9FF)
-          private val NeonPurple = Color(0xFF9B6CFF)
+          with open(strings_path, "w", encoding="utf-8") as f:
+              f.write(st)
 
-          private fun isRu(): Boolean = Locale.getDefault().language.equals("ru", ignoreCase = true)
-          private fun tr(ru: String, en: String): String = if (isRu()) ru else en
+          # 5. MainActivity.kt: auto-detect system language + optional biometric unlock
+          main_path = "project/app/src/main/java/com/istratii/cryptonex/MainActivity.kt"
+          with open(main_path, "r", encoding="utf-8") as f:
+              mc = f.read()
 
-          private fun copyText(context: Context, label: String, text: String) {
-              val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-              clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-              Toast.makeText(context, tr("Скопировано", "Copied"), Toast.LENGTH_SHORT).show()
-          }
-
-          class MainActivity : FragmentActivity() {
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  setContent { CyberthoneApp() }
-              }
-
-              fun authenticate(onSuccess: () -> Unit) {
-                  val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                          BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                  val canAuth = BiometricManager.from(this).canAuthenticate(authenticators)
-                  if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
-                      Toast.makeText(
-                          this,
-                          tr("Настройте PIN или отпечаток в настройках телефона", "Set up a screen lock PIN or biometrics in phone settings"),
-                          Toast.LENGTH_LONG
-                      ).show()
-                      onSuccess()
-                      return
-                  }
-                  val executor = ContextCompat.getMainExecutor(this)
-                  val prompt = BiometricPrompt(this, executor, object : BiometricPrompt.AuthenticationCallback() {
-                      override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
-                  })
-                  val info = BiometricPrompt.PromptInfo.Builder()
-                      .setTitle(tr("Разблокировать CRYPTONEX", "Unlock CRYPTONEX"))
-                      .setSubtitle(tr("Подтвердите доступ к защищённому хранилищу", "Confirm access to your encrypted vault"))
-                      .setAllowedAuthenticators(authenticators)
-                      .build()
-                  prompt.authenticate(info)
-              }
-          }
-
-          @Composable
-          private fun CyberthoneApp() {
-              val context = LocalContext.current
-              val prefs = remember { context.getSharedPreferences("cryptonex_prefs", Context.MODE_PRIVATE) }
-              val scope = rememberCoroutineScope()
-              val db = remember { CyberthoneDatabase.get(context) }
-              val cipher = remember { KeystoreCipher() }
-              val entries by db.vaultDao().observeAll().collectAsStateWithLifecycle(emptyList())
-              var screen by remember { mutableStateOf("home") }
-              var biometricEnabled by remember { mutableStateOf(prefs.getBoolean("biometric_enabled", false)) }
-              var unlocked by remember { mutableStateOf(!biometricEnabled) }
-              var password by remember { mutableStateOf(Generators.password(24, true)) }
-              var pin by remember { mutableStateOf(Generators.pin(6)) }
-              var usernames by remember { mutableStateOf(Generators.usernames("", "Cyberpunk")) }
-
-              LaunchedEffect(Unit) {
-                  password = Generators.password(24, true)
-                  pin = Generators.pin(6)
-                  usernames = Generators.usernames("", "Cyberpunk")
-              }
-
-              MaterialTheme(colorScheme = darkColorScheme(background = CyberBlack, surface = CyberCard, primary = NeonCyan, secondary = NeonPurple)) {
-                  Scaffold(containerColor = CyberBlack, bottomBar = {
-                      NavigationBar(containerColor = CyberCard) {
-                          NavigationBarItem(screen == "home", { screen = "home" }, { Icon(Icons.Default.Home, null) }, label = { Text(tr("Главная", "Home")) })
-                          NavigationBarItem(screen == "vault", { screen = "vault" }, { Icon(Icons.Default.Lock, null) }, label = { Text(tr("Хранилище", "Vault")) })
-                          NavigationBarItem(screen == "settings", { screen = "settings" }, { Icon(Icons.Default.Security, null) }, label = { Text(tr("Защита", "Security")) })
+          mc = mc.replace(
+              'var lang by rememberSaveable { mutableStateOf(AppLanguage.EN) }',
+              '''var lang by rememberSaveable {
+                  mutableStateOf(
+                      when (java.util.Locale.getDefault().language.lowercase()) {
+                          "ru" -> AppLanguage.RU
+                          "ro", "mo" -> AppLanguage.RO
+                          "it" -> AppLanguage.IT
+                          else -> AppLanguage.EN
                       }
-                  }) { padding ->
-                      Box(Modifier.padding(padding).fillMaxSize()) {
-                          when (screen) {
-                              "vault" -> VaultScreen(
-                                  entries = entries,
-                                  unlocked = unlocked || !biometricEnabled,
-                                  biometricEnabled = biometricEnabled,
-                                  cipher = cipher,
-                                  dao = db.vaultDao(),
-                                  scope = scope,
-                                  lock = { unlocked = false },
-                                  authenticate = { (context as? MainActivity)?.authenticate { unlocked = true } },
-                                  back = { screen = "home" }
-                              )
-                              "settings" -> SettingsScreen(
-                                  biometricEnabled = biometricEnabled,
-                                  onToggleBiometric = { enabled ->
-                                      biometricEnabled = enabled
-                                      prefs.edit().putBoolean("biometric_enabled", enabled).apply()
-                                      unlocked = !enabled
+                  )
+              }'''
+          )
+
+          old_bio = '''    private fun authenticateAndOpenVault(onSuccess: () -> Unit) {
+              val manager = BiometricManager.from(this)
+              val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                  BiometricManager.Authenticators.DEVICE_CREDENTIAL
+              if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+                  Toast.makeText(this, "No biometric/device lock set", Toast.LENGTH_SHORT).show()
+                  return
+              }'''
+
+          new_bio = '''    private fun authenticateAndOpenVault(onSuccess: () -> Unit) {
+              val manager = BiometricManager.from(this)
+              val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                  BiometricManager.Authenticators.DEVICE_CREDENTIAL
+              if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+                  onSuccess()
+                  return
+              }'''
+
+          assert old_bio in mc, "authenticateAndOpenVault block not found"
+          mc = mc.replace(old_bio, new_bio, 1)
+
+          with open(main_path, "w", encoding="utf-8") as f:
+              f.write(mc)
+
+          # 6. CryptonexApp.kt: regenerate fresh values on every app launch + Copy buttons + Vault Dialog
+          app_path = "project/app/src/main/java/com/istratii/cryptonex/ui/CryptonexApp.kt"
+          with open(app_path, "r", encoding="utf-8") as f:
+              ac = f.read()
+
+          old_state_block = '''    var password by rememberSaveable {
+              mutableStateOf(
+                  Generators.generatePassword(16, true, true, true, true, false)
+              )
+          }
+          var pinLength by rememberSaveable { mutableIntStateOf(6) }
+          var pin by rememberSaveable { mutableStateOf(Generators.generatePin(6)) }
+
+          var keywords by rememberSaveable { mutableStateOf("") }
+          var usernameStyle by rememberSaveable { mutableStateOf(UsernameStyle.CYBERPUNK) }
+          var usernames by remember {
+              mutableStateOf(Generators.generateUsernames("", UsernameStyle.CYBERPUNK))
+          }'''
+
+          new_state_block = '''    var password by remember {
+              mutableStateOf(
+                  Generators.generatePassword(16, true, true, true, true, false)
+              )
+          }
+          var pinLength by rememberSaveable { mutableIntStateOf(6) }
+          var pin by remember { mutableStateOf(Generators.generatePin(6)) }
+
+          var keywords by rememberSaveable { mutableStateOf("") }
+          var usernameStyle by rememberSaveable { mutableStateOf(UsernameStyle.CYBERPUNK) }
+          var usernames by remember {
+              mutableStateOf(Generators.generateUsernames("", UsernameStyle.CYBERPUNK))
+          }
+
+          LaunchedEffect(Unit) {
+              password = Generators.generatePassword(
+                  pwdLength, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
+              )
+              pin = Generators.generatePin(pinLength)
+              usernames = Generators.generateUsernames(keywords, usernameStyle)
+          }'''
+
+          assert old_state_block in ac, "state block not found in CryptonexApp.kt"
+          ac = ac.replace(old_state_block, new_state_block, 1)
+
+          old_pwd_buttons = '''                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                              Button(
+                                  onClick = {
+                                      password = Generators.generatePassword(
+                                          pwdLength, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
+                                      )
+                                  },
+                                  modifier = Modifier.weight(1f),
+                                  colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
+                              ) {
+                                  Icon(Icons.Default.Refresh, contentDescription = null, tint = DeepBg)
+                                  Spacer(Modifier.width(6.dp))
+                                  Text(strings.generate, color = DeepBg, fontWeight = FontWeight.Bold)
+                              }
+                              OutlinedButton(
+                                  onClick = { showSaveDialogFor = password to "Password" }
+                              ) {
+                                  Text(strings.save, color = CyanAccent)
+                              }
+                          }'''
+
+          new_pwd_buttons = '''                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              Button(
+                                  onClick = {
+                                      password = Generators.generatePassword(
+                                          pwdLength, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
+                                      )
+                                  },
+                                  modifier = Modifier.weight(1f),
+                                  colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
+                              ) {
+                                  Icon(Icons.Default.Refresh, contentDescription = null, tint = DeepBg)
+                                  Spacer(Modifier.width(6.dp))
+                                  Text(strings.generate, color = DeepBg, fontWeight = FontWeight.Bold)
+                              }
+                              OutlinedButton(
+                                  onClick = {
+                                      clipboard.setText(AnnotatedString(password))
+                                      Toast.makeText(context, strings.copied, Toast.LENGTH_SHORT).show()
                                   }
-                              )
-                              else -> HomeScreen(
-                                  password = password,
-                                  newPassword = { password = Generators.password(it, true) },
-                                  pin = pin,
-                                  newPin = { pin = Generators.pin(it) },
-                                  usernames = usernames,
-                                  newNames = { words, style -> usernames = Generators.usernames(words, style) },
-                                  openVault = { screen = "vault" }
-                              )
-                          }
-                      }
-                  }
-              }
-          }
+                              ) {
+                                  Icon(Icons.Default.ContentCopy, contentDescription = strings.copy, tint = CyanAccent, modifier = Modifier.size(18.dp))
+                              }
+                              OutlinedButton(
+                                  onClick = { showSaveDialogFor = password to "Password" }
+                              ) {
+                                  Text(strings.save, color = CyanAccent)
+                              }
+                          }'''
 
-          @Composable
-          private fun Header(title: String, subtitle: String) = Column(Modifier.padding(20.dp)) {
-              Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = NeonCyan)
-              Text(subtitle, color = Color(0xFFB7C9D6))
-          }
+          assert old_pwd_buttons in ac, "pwd buttons block not found"
+          ac = ac.replace(old_pwd_buttons, new_pwd_buttons, 1)
 
-          @Composable
-          private fun HomeScreen(password: String, newPassword: (Int) -> Unit, pin: String, newPin: (Int) -> Unit, usernames: List<String>, newNames: (String, String) -> Unit, openVault: () -> Unit) {
-              val context = LocalContext.current
-              var passLength by remember { mutableIntStateOf(24) }
-              var pinLength by remember { mutableIntStateOf(6) }
-              var words by remember { mutableStateOf("") }
-              var style by remember { mutableStateOf("Cyberpunk") }
-              LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                  item { Header("CRYPTONEX", tr("Создавай. Храни. Защищай.", "Create. Store. Protect.")) }
-                  item { GeneratorCard(tr("🔐 Генератор паролей", "🔐 Password Generator")) {
-                      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                          Text(password, color = NeonCyan, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                          IconButton(onClick = { copyText(context, "Password", password) }) {
-                              Icon(Icons.Default.ContentCopy, contentDescription = tr("Копировать", "Copy"), tint = NeonCyan)
-                          }
-                      }
-                      Text(tr("Криптографически случайный пароль • высокая энтропия", "Cryptographically random • high entropy"), color = Color.LightGray)
-                      Slider(passLength.toFloat(), { passLength = it.toInt() }, valueRange = 12f..64f, steps = 51)
-                      Text(tr("Длина: $passLength", "Length: $passLength"))
-                      Button({ newPassword(passLength) }, Modifier.fillMaxWidth()) { Text(tr("Создать пароль", "Generate Password")) }
-                  } }
-                  item { GeneratorCard(tr("🔢 Генератор PIN-кодов", "🔢 PIN Generator")) {
-                      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                          Text(pin, color = NeonPurple, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                          IconButton(onClick = { copyText(context, "PIN", pin) }) {
-                              Icon(Icons.Default.ContentCopy, contentDescription = tr("Копировать", "Copy"), tint = NeonPurple)
-                          }
-                      }
-                      Slider(pinLength.toFloat(), { pinLength = it.toInt() }, valueRange = 4f..8f, steps = 3)
-                      Text(tr("Длина: $pinLength цифр", "Length: $pinLength digits"))
-                      Button({ newPin(pinLength) }, Modifier.fillMaxWidth()) { Text(tr("Создать PIN", "Generate PIN")) }
-                  } }
-                  item { GeneratorCard(tr("👤 Генератор имён аккаунтов", "👤 Username Generator")) {
-                      OutlinedTextField(words, { words = it }, Modifier.fillMaxWidth(), label = { Text(tr("Слова через запятую", "Words separated by comma")) }, placeholder = { Text(tr("музыка, космос, синий", "music, space, blue")) })
-                      Spacer(Modifier.height(8.dp))
-                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("Cyberpunk", "Business", "Neutral").forEach { FilterChip(style == it, { style = it }, { Text(it) }) } }
-                      Button({ newNames(words, style) }, Modifier.fillMaxWidth()) { Text(tr("Придумать имена", "Generate Usernames")) }
-                      usernames.forEach { name ->
-                          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                              Text(name, Modifier.weight(1f).padding(vertical = 3.dp), color = NeonCyan)
-                              IconButton(onClick = { copyText(context, "Username", name) }) {
-                                  Icon(Icons.Default.ContentCopy, contentDescription = tr("Копировать", "Copy"), tint = NeonCyan)
+          old_pin_buttons = '''                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                              Button(
+                                  onClick = { pin = Generators.generatePin(pinLength) },
+                                  modifier = Modifier.weight(1f),
+                                  colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
+                              ) {
+                                  Icon(Icons.Default.Refresh, contentDescription = null, tint = DeepBg)
+                                  Spacer(Modifier.width(6.dp))
+                                  Text(strings.generate, color = DeepBg, fontWeight = FontWeight.Bold)
+                              }
+                              OutlinedButton(onClick = { showSaveDialogFor = pin to "PIN" }) {
+                                  Text(strings.save, color = CyanAccent)
+                              }
+                          }'''
+
+          new_pin_buttons = '''                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              Button(
+                                  onClick = { pin = Generators.generatePin(pinLength) },
+                                  modifier = Modifier.weight(1f),
+                                  colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
+                              ) {
+                                  Icon(Icons.Default.Refresh, contentDescription = null, tint = DeepBg)
+                                  Spacer(Modifier.width(6.dp))
+                                  Text(strings.generate, color = DeepBg, fontWeight = FontWeight.Bold)
+                              }
+                              OutlinedButton(
+                                  onClick = {
+                                      clipboard.setText(AnnotatedString(pin))
+                                      Toast.makeText(context, strings.copied, Toast.LENGTH_SHORT).show()
+                                  }
+                              ) {
+                                  Icon(Icons.Default.ContentCopy, contentDescription = strings.copy, tint = CyanAccent, modifier = Modifier.size(18.dp))
+                              }
+                              OutlinedButton(onClick = { showSaveDialogFor = pin to "PIN" }) {
+                                  Text(strings.save, color = CyanAccent)
+                              }
+                          }'''
+
+          assert old_pin_buttons in ac, "pin buttons block not found"
+          ac = ac.replace(old_pin_buttons, new_pin_buttons, 1)
+
+          old_vault_dialog = '''    if (vaultUnlocked) {
+              AlertDialog(
+                  onDismissRequest = { vaultUnlocked = false },
+                  title = { Text(strings.vaultTitle) },
+                  text = {
+                      if (entries.isEmpty()) {
+                          Text(strings.emptyVault)
+                      } else {
+                          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                              entries.take(15).forEach { item ->
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth(),
+                                      verticalAlignment = Alignment.CenterVertically
+                                  ) {
+                                      Column(modifier = Modifier.weight(1f)) {
+                                          Text(item.title, fontWeight = FontWeight.Bold)
+                                          Text(item.secret, style = MaterialTheme.typography.bodySmall)
+                                      }
+                                      IconButton(onClick = {
+                                          clipboard.setText(AnnotatedString(item.secret))
+                                          Toast.makeText(context, strings.copied, Toast.LENGTH_SHORT).show()
+                                      }) {
+                                          Icon(Icons.Default.ContentCopy, contentDescription = strings.copy)
+                                      }
+                                      IconButton(onClick = {
+                                          entries = vault.deleteEntry(item.id)
+                                      }) {
+                                          Icon(Icons.Default.Delete, contentDescription = strings.delete)
+                                      }
+                                  }
                               }
                           }
                       }
-                      Text(tr("Доступность имени нужно проверить в выбранном сервисе.", "Check username availability on your target service."), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-                  } }
-                  item { GeneratorCard(tr("🗝️ Защищённое хранилище", "🗝️ Encrypted Vault")) { Button(openVault, Modifier.fillMaxWidth()) { Text(tr("Открыть записи", "Open Entries")) } } }
-                  item { Text(tr("© 2026 Istratii • CRYPTONEX\nВсе данные создаются и хранятся локально на этом устройстве.", "© 2026 Istratii • CRYPTONEX\nAll data is created and stored locally on this device."), Modifier.padding(20.dp), color = Color.Gray) }
-              }
-          }
-
-          @Composable
-          private fun GeneratorCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-              Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), colors = CardDefaults.cardColors(containerColor = CyberCard)) {
-                  Column(Modifier.padding(16.dp)) {
-                      Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
-                      Spacer(Modifier.height(10.dp))
-                      content()
-                  }
-              }
-          }
-
-          @Composable
-          private fun VaultScreen(entries: List<VaultEntity>, unlocked: Boolean, biometricEnabled: Boolean, cipher: KeystoreCipher, dao: VaultDao, scope: kotlinx.coroutines.CoroutineScope, lock: () -> Unit, authenticate: () -> Unit, back: () -> Unit) {
-              val context = LocalContext.current
-              var service by remember { mutableStateOf("") }; var username by remember { mutableStateOf("") }; var email by remember { mutableStateOf("") }; var secret by remember { mutableStateOf("") }; var note by remember { mutableStateOf("") }
-              val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-                  if (uri != null) {
-                      val text = entries.joinToString("\n") { runCatching { cipher.decrypt(it.encryptedPayload) }.getOrDefault("[unavailable]") }
-                      context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write("CRYPTONEX Backup\n\n$text") }
-                  }
-              }
-              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                  Header(tr("🗝️ Защищённое хранилище", "🗝️ Encrypted Vault"), tr("Данные шифруются Android Keystore", "Encrypted via Android Keystore"))
-                  if (!unlocked) {
-                      Button(authenticate, Modifier.padding(horizontal = 16.dp).fillMaxWidth()) { Text(tr("Разблокировать (биометрия / PIN)", "Unlock (Biometrics / PIN)")) }
-                      Spacer(Modifier.height(12.dp))
-                  }
-                  if (unlocked) {
-                      OutlinedTextField(service, { service = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), label = { Text(tr("Сервис", "Service")) })
-                      OutlinedTextField(username, { username = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), label = { Text(tr("Имя аккаунта / логин", "Username / Login")) })
-                      OutlinedTextField(email, { email = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), label = { Text("Email") })
-                      OutlinedTextField(secret, { secret = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), label = { Text(tr("Пароль или PIN", "Password or PIN")) })
-                      OutlinedTextField(note, { note = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), label = { Text(tr("Заметка", "Note")) })
-                      Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                          Button({
-                              val payload = JSONObject().apply { put("service", service); put("username", username); put("email", email); put("password", secret); put("note", note) }.toString()
-                              scope.launch { dao.insert(VaultEntity(encryptedPayload = cipher.encrypt(payload))); service = ""; username = ""; email = ""; secret = ""; note = "" }
-                          }) { Text(tr("Сохранить", "Save")) }
-                          OutlinedButton({ export.launch("CRYPTONEX_Backup.txt") }) { Text(tr("Экспорт", "Export")) }
+                  },
+                  confirmButton = {
+                      TextButton(onClick = {
+                          val csv = vault.exportCsv()
+                          clipboard.setText(AnnotatedString(csv))
+                          Toast.makeText(context, strings.exportedCsv, Toast.LENGTH_SHORT).show()
+                      }) {
+                          Text(strings.exportCsv)
                       }
-                      entries.forEach { entry ->
-                          var expanded by remember(entry.id) { mutableStateOf(false) }
-                          val decrypted = remember(entry.id, expanded) {
-                              if (expanded) runCatching { JSONObject(cipher.decrypt(entry.encryptedPayload)) }.getOrNull() else null
-                          }
-                          Card(
-                              onClick = { expanded = !expanded },
-                              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                              colors = CardDefaults.cardColors(containerColor = Color(0xFF101C2E))
+                  },
+                  dismissButton = {
+                      TextButton(onClick = { vaultUnlocked = false }) { Text("Close") }
+                  }
+              )
+          }'''
+
+          new_vault_dialog = '''    if (vaultUnlocked) {
+              AlertDialog(
+                  onDismissRequest = { vaultUnlocked = false },
+                  title = { Text(strings.vaultTitle) },
+                  text = {
+                      if (entries.isEmpty()) {
+                          Text(strings.emptyVault)
+                      } else {
+                          Column(
+                              modifier = Modifier
+                                  .heightIn(max = 360.dp)
+                                  .verticalScroll(rememberScrollState()),
+                              verticalArrangement = Arrangement.spacedBy(8.dp)
                           ) {
-                              Column(Modifier.padding(12.dp)) {
-                                  Text(
-                                      if (expanded) tr("Запись • ${entry.id} (скрыть)", "Entry • ${entry.id} (hide)") else tr("Зашифрованная запись • ${entry.id} (открыть)", "Encrypted entry • ${entry.id} (open)"),
-                                      color = NeonCyan
-                                  )
-                                  if (expanded) {
-                                      Spacer(Modifier.height(6.dp))
-                                      if (decrypted != null) {
-                                          val savedPass = decrypted.optString("password")
-                                          Text("${tr("Сервис", "Service")}: ${decrypted.optString("service")}", color = Color.White)
-                                          Text("${tr("Логин", "Login")}: ${decrypted.optString("username")}", color = Color.White)
-                                          Text("Email: ${decrypted.optString("email")}", color = Color.White)
-                                          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                              Text("${tr("Пароль/PIN", "Password/PIN")}: $savedPass", color = NeonCyan, modifier = Modifier.weight(1f))
-                                              IconButton(onClick = { copyText(context, "Password", savedPass) }) {
-                                                  Icon(Icons.Default.ContentCopy, contentDescription = tr("Копировать", "Copy"), tint = NeonCyan)
-                                              }
-                                          }
-                                          Text("${tr("Заметка", "Note")}: ${decrypted.optString("note")}", color = Color.LightGray)
-                                      } else {
-                                          Text(tr("Не удалось расшифровать запись", "Unable to decrypt entry"), color = Color.Red)
+                              entries.forEach { item ->
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth(),
+                                      verticalAlignment = Alignment.CenterVertically
+                                  ) {
+                                      Column(modifier = Modifier.weight(1f)) {
+                                          Text(item.title, fontWeight = FontWeight.Bold)
+                                          Text(item.secret, style = MaterialTheme.typography.bodySmall)
                                       }
-                                      TextButton(onClick = { scope.launch { dao.delete(entry) } }) {
-                                          Text(tr("Удалить", "Delete"), color = Color(0xFFFF6B6B))
+                                      IconButton(onClick = {
+                                          clipboard.setText(AnnotatedString(item.secret))
+                                          Toast.makeText(context, strings.copied, Toast.LENGTH_SHORT).show()
+                                      }) {
+                                          Icon(Icons.Default.ContentCopy, contentDescription = strings.copy)
+                                      }
+                                      IconButton(onClick = {
+                                          entries = vault.deleteEntry(item.id)
+                                      }) {
+                                          Icon(Icons.Default.Delete, contentDescription = strings.delete)
                                       }
                                   }
                               }
                           }
                       }
-                      if (biometricEnabled) {
-                          OutlinedButton(lock, Modifier.padding(16.dp).fillMaxWidth()) { Text(tr("Заблокировать", "Lock")) }
+                  },
+                  confirmButton = {
+                      if (entries.isNotEmpty()) {
+                          TextButton(onClick = {
+                              val csv = vault.exportCsv()
+                              clipboard.setText(AnnotatedString(csv))
+                              Toast.makeText(context, strings.exportedCsv, Toast.LENGTH_SHORT).show()
+                          }) {
+                              Text(strings.exportCsv)
+                          }
                       }
+                  },
+                  dismissButton = {
+                      TextButton(onClick = { vaultUnlocked = false }) { Text(strings.close) }
                   }
-                  TextButton(back) { Text(tr("На главную", "Back to Home")) }
-              }
-          }
+              )
+          }'''
 
-          @Composable
-          private fun SettingsScreen(biometricEnabled: Boolean, onToggleBiometric: (Boolean) -> Unit) {
-              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                  Header(tr("🛡️ Настройки безопасности", "🛡️ Security Settings"), tr("Управление доступом к хранилищу", "Manage vault access"))
-                  GeneratorCard(tr("Блокировка хранилища", "Vault Lock")) {
-                      Text(tr("По желанию вы можете включить запрос отпечатка пальца или PIN-кода телефона перед открытием записей.", "Optionally require biometrics or your phone PIN before opening saved entries."))
-                      Spacer(Modifier.height(8.dp))
-                      Row(verticalAlignment = Alignment.CenterVertically) {
-                          Text(tr("Запрашивать биометрию / PIN", "Require Biometrics / PIN"))
-                          Spacer(Modifier.weight(1f))
-                          Switch(biometricEnabled, onToggleBiometric)
-                      }
-                  }
-                  GeneratorCard(tr("Рекомендации", "Recommendations")) {
-                      Text(tr("Используйте уникальный пароль для каждого сервиса, 2FA, passkey и аппаратный ключ. Бумажный список храните дома в закрытом месте.", "Use a unique password for every service, 2FA, passkeys, and hardware keys. Keep paper backups in a safe place."))
-                  }
-              }
-          }
-          EOF
+          assert old_vault_dialog in ac, "vault dialog block not found"
+          ac = ac.replace(old_vault_dialog, new_vault_dialog, 1)
+
+          with open(app_path, "w", encoding="utf-8") as f:
+              f.write(ac)
+          PYEOF
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
           java-version: '17'
+          distribution: 'temurin'
 
       - name: Accept licenses and install SDK packages
         run: |
-          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses > /dev/null
-          "$SDKMANAGER" platform-tools "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle (if no wrapper)
-        if: hashFiles('project/gradlew') == ''
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '8.9'
 
       - name: Build debug APK
         working-directory: project
         run: |
-          if [ -x ./gradlew ]; then
-            ./gradlew :app:assembleDebug --stacktrace --no-daemon
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --no-daemon
           else
-            gradle :app:assembleDebug --stacktrace --no-daemon
+            gradle assembleDebug --no-daemon
           fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: CRYPTONEX-debug-apk
-          path: project/app/build/outputs/apk/**/*.apk
+          path: project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 14
+
+      - name: Publish public APK to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: CRYPTONEX v1.0.0 — Offline Password & Vault
+          files: project/app/build/outputs/apk/debug/*.apk
 
       - name: Enable KVM for Android Emulator
         run: |
@@ -542,7 +710,8 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             mkdir -p test-results
-            adb install -r "$(find project/app/build/outputs/apk -name '*.apk' | head -n 1)"
+            APK_PATH=$(find project/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            adb install -r "$APK_PATH"
             adb logcat -c
             adb shell monkey -p com.istratii.cryptonex -c android.intent.category.LAUNCHER 1
             sleep 6
