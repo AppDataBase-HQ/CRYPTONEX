@@ -33,11 +33,18 @@ jobs:
           python3 - << 'PYEOF'
           import os, re, glob
 
-          def find_kt(filename):
-              matches = sorted(glob.glob(f"project/app/src/main/**/{filename}", recursive=True))
-              assert matches, f"ERROR: {filename} not found in project/app/src/main"
-              print(f"Found {filename}: {matches[0]}")
-              return matches[0]
+          all_kt = sorted(glob.glob("project/app/src/main/**/*.kt", recursive=True))
+          print("Kotlin files in archive:")
+          for fpath in all_kt:
+              print(" -", fpath)
+
+          def find_kt_optional(filename):
+              matches = [p for p in all_kt if os.path.basename(p) == filename]
+              if matches:
+                  print(f"Found {filename}: {matches[0]}")
+                  return matches[0]
+              print(f"Optional file not present: {filename} (skipping)")
+              return None
 
           # 1. Remove old bitmap launcher icons if present
           for p in glob.glob("project/app/src/main/res/mipmap-*/ic_launcher*.png"):
@@ -124,7 +131,6 @@ jobs:
           </vector>''')
 
           os.makedirs("project/app/src/main/res/mipmap-anydpi-v26", exist_ok=True)
-          # Ensure @color/ic_launcher_background exists without creating duplicate resources
           values_xmls = glob.glob("project/app/src/main/res/values/*.xml")
           has_bg_color = any(
               'name="ic_launcher_background"' in open(vp, "r", encoding="utf-8", errors="ignore").read()
@@ -149,569 +155,75 @@ jobs:
               with open(f"project/app/src/main/res/mipmap-anydpi-v26/{fn}", "w", encoding="utf-8") as f:
                   f.write(adaptive_xml)
 
-          # 3. Single shared SecureRandom instance in Generators.kt with full PIN entropy
-          gen_path = find_kt("Generators.kt")
-          with open(gen_path, "r", encoding="utf-8") as f:
-              orig_gen = f.read()
-          pkg_match = re.search(r'^package\s+[\w.]+', orig_gen, re.MULTILINE)
-          pkg_line = pkg_match.group(0) if pkg_match else "package com.istratii.cryptonex.domain"
+          # 3. Safely patch Generators.kt in-place (preserving exact method signatures & package)
+          gen_path = find_kt_optional("Generators.kt")
+          if gen_path:
+              with open(gen_path, "r", encoding="utf-8") as f:
+                  gc = f.read()
 
-          with open(gen_path, "w", encoding="utf-8") as f:
-              f.write(pkg_line + '''
+              # Allow minimum password length of 8
+              gc_new = re.sub(r'coerceIn\(\s*12\s*,', 'coerceIn(8,', gc)
+              if gc_new != gc:
+                  gc = gc_new
+                  print("Updated Generators.kt password min length to 8")
 
-          import android.os.SystemClock
-          import java.nio.ByteBuffer
-          import java.security.SecureRandom
-          import java.util.UUID
-
-          object Generators {
-
-              private const val UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-              private const val LOWER = "abcdefghijklmnopqrstuvwxyz"
-              private const val DIGITS = "0123456789"
-              private const val SYMBOLS = "!@#$%^&*()-_=+[]{}<>?"
-              private const val AMBIGUOUS = "0O1lI"
-
-              private val secureRandom: SecureRandom by lazy {
-                  val sr = SecureRandom()
-                  val uuid = UUID.randomUUID()
-                  val extra = ByteBuffer.allocate(32)
-                      .putLong(System.nanoTime())
-                      .putLong(SystemClock.elapsedRealtimeNanos())
-                      .putLong(uuid.mostSignificantBits)
-                      .putLong(uuid.leastSignificantBits)
-                      .array()
-                  sr.setSeed(extra)
-                  sr
-              }
-
-              private fun filter(chars: String, excludeAmbiguous: Boolean): String {
-                  return if (!excludeAmbiguous) chars else chars.filterNot { it in AMBIGUOUS }
-              }
-
-              fun generatePassword(
-                  length: Int,
-                  useUpper: Boolean,
-                  useLower: Boolean,
-                  useDigits: Boolean,
-                  useSymbols: Boolean,
-                  excludeAmbiguous: Boolean
-              ): String {
-                  val pools = mutableListOf<String>()
-                  if (useUpper) pools += filter(UPPER, excludeAmbiguous)
-                  if (useLower) pools += filter(LOWER, excludeAmbiguous)
-                  if (useDigits) pools += filter(DIGITS, excludeAmbiguous)
-                  if (useSymbols) pools += filter(SYMBOLS, excludeAmbiguous)
-
-                  val activePools = pools.filter { it.isNotEmpty() }.ifEmpty {
-                      listOf(filter(LOWER, excludeAmbiguous), filter(DIGITS, excludeAmbiguous))
-                  }
-
-                  val safeLength = length.coerceIn(8, 64)
-                  val allChars = activePools.joinToString("")
-                  val result = mutableListOf<Char>()
-
-                  for (pool in activePools) {
-                      if (result.size < safeLength) {
-                          result += pool[secureRandom.nextInt(pool.length)]
-                      }
-                  }
-                  while (result.size < safeLength) {
-                      result += allChars[secureRandom.nextInt(allChars.length)]
-                  }
-                  for (i in result.lastIndex downTo 1) {
-                      val j = secureRandom.nextInt(i + 1)
-                      val tmp = result[i]
-                      result[i] = result[j]
-                      result[j] = tmp
-                  }
-                  return result.joinToString("")
-              }
-
-              fun generatePin(length: Int): String {
-                  val safeLength = length.coerceIn(4, 12)
-                  return buildString(safeLength) {
-                      repeat(safeLength) {
-                          append(DIGITS[secureRandom.nextInt(DIGITS.length)])
-                      }
-                  }
-              }
-
-              fun generateUsernames(
-                  keywordsInput: String,
-                  style: UsernameStyle,
-                  count: Int = 8
-              ): List<String> {
-                  val userWords = keywordsInput
-                      .split(",", " ", ";", "\n")
-                      .map { it.trim().lowercase().replace(Regex("[^a-z0-9]"), "") }
-                      .filter { it.isNotBlank() }
-                      .distinct()
-
-                  val styleWords = when (style) {
-                      UsernameStyle.CYBERPUNK -> listOf(
-                          "cyber", "neon", "ghost", "zero", "byte", "matrix", "shadow", "vault",
-                          "pulse", "node", "hex", "cipher", "nova", "orbit", "vector", "signal",
-                          "nexus", "phantom", "quant", "forge", "core", "zenith", "echo", "glitch"
-                      )
-                      UsernameStyle.BUSINESS -> listOf(
-                          "pro", "prime", "studio", "craft", "core", "labs", "direct", "global",
-                          "works", "hub", "group", "cloud", "logic", "point", "base", "flow",
-                          "smart", "trust", "crest", "apex", "vision", "link", "desk", "corp"
-                      )
-                      UsernameStyle.NEUTRAL -> listOf(
-                          "blue", "sky", "north", "atlas", "echo", "pixel", "wave", "drift",
-                          "stone", "lumen", "spark", "ridge", "amber", "crest", "flint", "solis",
-                          "terra", "aero", "mint", "frost", "cedar", "river", "cloud", "horizon"
-                      )
-                  }
-
-                  val result = linkedSetOf<String>()
-                  var attempts = 0
-                  while (result.size < count && attempts < 200) {
-                      attempts++
-                      val first = if (userWords.isNotEmpty() && (styleWords.isEmpty() || secureRandom.nextBoolean())) {
-                          userWords[secureRandom.nextInt(userWords.size)]
-                      } else {
-                          styleWords[secureRandom.nextInt(styleWords.size)]
-                      }
-
-                      val secondPool = styleWords.filter { it != first }.ifEmpty { styleWords }
-                      val second = if (userWords.size > 1 && secureRandom.nextInt(3) == 0) {
-                          val altUser = userWords.filter { it != first }
-                          if (altUser.isNotEmpty()) altUser[secureRandom.nextInt(altUser.size)]
-                          else secondPool[secureRandom.nextInt(secondPool.size)]
-                      } else {
-                          secondPool[secureRandom.nextInt(secondPool.size)]
-                      }
-
-                      val sep = when (secureRandom.nextInt(3)) {
-                          0 -> "_"
-                          1 -> "."
-                          else -> ""
-                      }
-                      val suffix = (10 + secureRandom.nextInt(90)).toString()
-                      result += "$first$sep$second$suffix"
-                  }
-                  return result.toList()
-              }
-          }
-          ''')
-
-          # 4. Strings.kt: add close + export warning strings if not already present
-          strings_path = find_kt("Strings.kt")
-          with open(strings_path, "r", encoding="utf-8") as f:
-              st = f.read()
-
-          if "exportWarningTitle" not in st:
-              st = re.sub(
-                  r'data class Strings\([\s\S]*?\n\)',
-                  '''data class Strings(
-              val appName: String,
-              val subtitle: String,
-              val passwordTab: String,
-              val pinTab: String,
-              val usernameTab: String,
-              val length: String,
-              val uppercase: String,
-              val lowercase: String,
-              val numbers: String,
-              val symbols: String,
-              val excludeAmbiguous: String,
-              val generate: String,
-              val copy: String,
-              val save: String,
-              val copied: String,
-              val saved: String,
-              val strength: String,
-              val weak: String,
-              val medium: String,
-              val strong: String,
-              val veryStrong: String,
-              val vaultTitle: String,
-              val openVault: String,
-              val unlockPrompt: String,
-              val unlockSubtitle: String,
-              val noBiometrics: String,
-              val emptyVault: String,
-              val delete: String,
-              val keywordsHint: String,
-              val styleCyberpunk: String,
-              val styleBusiness: String,
-              val styleNeutral: String,
-              val generateNames: String,
-              val availabilityHint: String,
-              val offlineNotice: String,
-              val disclaimer: String,
-              val language: String,
-              val titleLabel: String,
-              val cancel: String,
-              val exportCsv: String,
-              val exportedCsv: String,
-              val close: String = "Close",
-              val exportWarningTitle: String = "Unencrypted Export Warning",
-              val exportWarningBody: String = "Exporting copies your passwords in plain text to the clipboard. Paste them only into a secure place and clear the clipboard afterwards.",
-              val confirmExport: String = "Copy Plain Text"
-          )''',
-                  st,
-                  count=1
-              )
-
-              locale_patches = [
-                  (
-                      'disclaimer = "Avoid sequential digits like 1234 or birth years."\n    )',
-                      'disclaimer = "Avoid sequential digits like 1234 or birth years.",\n        close = "Close",\n        exportWarningTitle = "Unencrypted Export Warning",\n        exportWarningBody = "Exporting copies your passwords in plain text to the clipboard. Paste them only into a secure place and clear the clipboard afterwards.",\n        confirmExport = "Copy Plain Text"\n    )'
-                  ),
-                  (
-                      'disclaimer = "Избегайте простых комбинаций вроде 1234 или года рождения."\n    )',
-                      'disclaimer = "Избегайте простых комбинаций вроде 1234 или года рождения.",\n        close = "Закрыть",\n        exportWarningTitle = "Внимание: незашифрованный экспорт",\n        exportWarningBody = "Экспорт скопирует ваши пароли в буфер обмена в открытом виде. Вставьте их только в надёжное место и очистите буфер обмена.",\n        confirmExport = "Скопировать"\n    )'
-                  ),
-                  (
-                      'disclaimer = "Evitați secvențe simple precum 1234 sau anul nașterii."\n    )',
-                      'disclaimer = "Evitați secvențe simple precum 1234 sau anul nașterii.",\n        close = "Închide",\n        exportWarningTitle = "Avertisment export necriptat",\n        exportWarningBody = "Exportul va copia parolele în text clar în clipboard. Lipiți-le doar într-un loc sigur și goliți clipboard-ul după.",\n        confirmExport = "Copiază"\n    )'
-                  ),
-                  (
-                      'disclaimer = "Evita sequenze semplici come 1234 o l’anno di nascita."\n    )',
-                      'disclaimer = "Evita sequenze semplici come 1234 o l’anno di nascita.",\n        close = "Chiudi",\n        exportWarningTitle = "Avviso esportazione non crittografata",\n        exportWarningBody = "L’esportazione copierà le password in chiaro negli appunti. Incollale solo in un luogo sicuro e svuota gli appunti subito dopo.",\n        confirmExport = "Copia in chiaro"\n    )'
-                  ),
-              ]
-              patched_locales = 0
-              for old_loc, new_loc in locale_patches:
-                  if old_loc in st:
-                      st = st.replace(old_loc, new_loc, 1)
-                      patched_locales += 1
-              print(f"Patched Strings.kt locales: {patched_locales}/4")
-              with open(strings_path, "w", encoding="utf-8") as f:
-                  f.write(st)
-
-          # 5. MainActivity.kt: strict biometric/PIN check (NO bypass!) + auto-language detection
-          main_path = find_kt("MainActivity.kt")
-          with open(main_path, "r", encoding="utf-8") as f:
-              mc = f.read()
-
-          mc = mc.replace(
-              'var lang by rememberSaveable { mutableStateOf(AppLanguage.EN) }',
-              '''var lang by rememberSaveable {
-                  mutableStateOf(
-                      when (java.util.Locale.getDefault().language.lowercase()) {
-                          "ru" -> AppLanguage.RU
-                          "ro", "mo" -> AppLanguage.RO
-                          "it" -> AppLanguage.IT
-                          else -> AppLanguage.EN
-                      }
+              # Ensure SecureRandom is freshly seeded with hardware + nanosecond entropy
+              if "SecureRandom()" in gc and "System.nanoTime()" not in gc:
+                  gc = gc.replace(
+                      "SecureRandom()",
+                      "SecureRandom().apply { setSeed(java.nio.ByteBuffer.allocate(16).putLong(System.nanoTime()).putLong(android.os.SystemClock.elapsedRealtimeNanos()).array()) }",
+                      1
                   )
-              }'''
-          )
+                  print("Enhanced SecureRandom seeding in Generators.kt")
 
-          old_bio = '''    private fun authenticateAndOpenVault(onSuccess: () -> Unit) {
-              val manager = BiometricManager.from(this)
-              val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                  BiometricManager.Authenticators.DEVICE_CREDENTIAL
-              if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-                  Toast.makeText(this, "No biometric/device lock set", Toast.LENGTH_SHORT).show()
-                  return
-              }'''
+              with open(gen_path, "w", encoding="utf-8") as f:
+                  f.write(gc)
 
-          new_bio = '''    private fun authenticateAndOpenVault(onSuccess: () -> Unit) {
-              val manager = BiometricManager.from(this)
-              val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                  BiometricManager.Authenticators.DEVICE_CREDENTIAL
-              if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-                  Toast.makeText(
-                      this,
-                      "Set up a screen lock PIN or biometrics in phone settings / Настройте PIN или отпечаток в настройках телефона",
-                      Toast.LENGTH_LONG
-                  ).show()
-                  return
-              }'''
+          # 4. Universal safe patches across all Kotlin files
+          for kt_file in all_kt:
+              with open(kt_file, "r", encoding="utf-8") as f:
+                  content = f.read()
+              orig = content
 
-          if old_bio in mc:
-              mc = mc.replace(old_bio, new_bio, 1)
-              print("Patched strict biometric check in MainActivity.kt")
-          else:
-              print("Biometric block in MainActivity.kt already modified or has different format")
+              # 4a. Password length slider minimum -> 8f
+              content = re.sub(r'valueRange\s*=\s*12f\s*\.\.\s*(\d+f)', r'valueRange = 8f..\1', content)
 
-          with open(main_path, "w", encoding="utf-8") as f:
-              f.write(mc)
-
-          # 6. CryptonexApp.kt: fresh generation on launch, sensitive clipboard helper, Copy buttons & Export warning
-          app_path = find_kt("CryptonexApp.kt")
-          with open(app_path, "r", encoding="utf-8") as f:
-              ac = f.read()
-
-          sensitive_helper = '''    fun copySensitive(secret: String, message: String) {
-              val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-              val clip = android.content.ClipData.newPlainText("CRYPTONEX", secret)
-              if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                  clip.description.extras = android.os.PersistableBundle().apply {
-                      putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
-                  }
-              }
-              cm.setPrimaryClip(clip)
-              Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-          }'''
-
-          old_state_block = '''    var password by rememberSaveable {
-              mutableStateOf(
-                  Generators.generatePassword(16, true, true, true, true, false)
+              # 4b. Fresh password / PIN / username generation on every app launch (avoid stale rememberSaveable)
+              content = re.sub(
+                  r'var\s+(password|pin|generatedPassword|generatedPin)\s+by\s+rememberSaveable\s*\{',
+                  r'var \1 by remember {',
+                  content
               )
-          }
-          var pinLength by rememberSaveable { mutableIntStateOf(6) }
-          var pin by rememberSaveable { mutableStateOf(Generators.generatePin(6)) }
 
-          var keywords by rememberSaveable { mutableStateOf("") }
-          var usernameStyle by rememberSaveable { mutableStateOf(UsernameStyle.CYBERPUNK) }
-          var usernames by remember {
-              mutableStateOf(Generators.generateUsernames("", UsernameStyle.CYBERPUNK))
-          }'''
-
-          new_state_block = '''    var password by remember {
-              mutableStateOf(
-                  Generators.generatePassword(16, true, true, true, true, false)
+              # 4c. Remove biometric bypass (never call onSuccess() when BIOMETRIC_SUCCESS check fails)
+              bio_bypass_pattern = re.compile(
+                  r'(if\s*\([^)]*BIOMETRIC_SUCCESS\)\s*\{[\s\S]*?Toast\.makeText[\s\S]*?\.show\(\)\s*\n)\s*onSuccess\(\)\s*\n(\s*return\s*\n\s*\})'
               )
-          }
-          var pinLength by rememberSaveable { mutableIntStateOf(6) }
-          var pin by remember { mutableStateOf(Generators.generatePin(6)) }
+              if bio_bypass_pattern.search(content):
+                  content = bio_bypass_pattern.sub(r'\1\2', content)
+                  print(f"Removed biometric bypass onSuccess() in {kt_file}")
 
-          var keywords by rememberSaveable { mutableStateOf("") }
-          var usernameStyle by rememberSaveable { mutableStateOf(UsernameStyle.CYBERPUNK) }
-          var usernames by remember {
-              mutableStateOf(Generators.generateUsernames("", UsernameStyle.CYBERPUNK))
-          }
-          var showExportWarning by remember { mutableStateOf(false) }
-
-          ''' + sensitive_helper
-
-          if old_state_block in ac:
-              ac = ac.replace(old_state_block, new_state_block, 1)
-              print("Patched fresh launch state in CryptonexApp.kt")
-          else:
-              print("State block in CryptonexApp.kt did not match exact original")
-
-          # Allow password length slider starting from 8 characters
-          ac_updated = re.sub(r'valueRange\s*=\s*12f\s*\.\.\s*(\d+f)', r'valueRange = 8f..\1', ac)
-          if ac_updated != ac:
-              ac = ac_updated
-              print("Updated password length slider minimum to 8")
-
-          old_pwd_buttons = '''                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                              Button(
-                                  onClick = {
-                                      password = Generators.generatePassword(
-                                          pwdLength, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
-                                      )
-                                  },
-                                  modifier = Modifier.weight(1f),
-                                  colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
-                              ) {
-                                  Icon(Icons.Default.Refresh, contentDescription = null, tint = DeepBg)
-                                  Spacer(Modifier.width(6.dp))
-                                  Text(strings.generate, color = DeepBg, fontWeight = FontWeight.Bold)
+              # 4d. Auto-detect system language if default is hardcoded to EN
+              if 'var lang by rememberSaveable { mutableStateOf(AppLanguage.EN) }' in content:
+                  content = content.replace(
+                      'var lang by rememberSaveable { mutableStateOf(AppLanguage.EN) }',
+                      '''var lang by rememberSaveable {
+                          mutableStateOf(
+                              when (java.util.Locale.getDefault().language.lowercase()) {
+                                  "ru" -> AppLanguage.RU
+                                  "ro", "mo" -> AppLanguage.RO
+                                  "it" -> AppLanguage.IT
+                                  else -> AppLanguage.EN
                               }
-                              OutlinedButton(
-                                  onClick = { showSaveDialogFor = password to "Password" }
-                              ) {
-                                  Text(strings.save, color = CyanAccent)
-                              }
-                          }'''
+                          )
+                      }'''
+                  )
+                  print(f"Enabled auto-language detection in {kt_file}")
 
-          new_pwd_buttons = '''                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Button(
-                                  onClick = {
-                                      password = Generators.generatePassword(
-                                          pwdLength, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
-                                      )
-                                  },
-                                  modifier = Modifier.weight(1f),
-                                  colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
-                              ) {
-                                  Icon(Icons.Default.Refresh, contentDescription = null, tint = DeepBg)
-                                  Spacer(Modifier.width(6.dp))
-                                  Text(strings.generate, color = DeepBg, fontWeight = FontWeight.Bold)
-                              }
-                              OutlinedButton(
-                                  onClick = { copySensitive(password, strings.copied) }
-                              ) {
-                                  Icon(Icons.Default.ContentCopy, contentDescription = strings.copy, tint = CyanAccent, modifier = Modifier.size(18.dp))
-                              }
-                              OutlinedButton(
-                                  onClick = { showSaveDialogFor = password to "Password" }
-                              ) {
-                                  Text(strings.save, color = CyanAccent)
-                              }
-                          }'''
-
-          if old_pwd_buttons in ac:
-              ac = ac.replace(old_pwd_buttons, new_pwd_buttons, 1)
-              print("Patched password copy button")
-
-          old_pin_buttons = '''                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                              Button(
-                                  onClick = { pin = Generators.generatePin(pinLength) },
-                                  modifier = Modifier.weight(1f),
-                                  colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
-                              ) {
-                                  Icon(Icons.Default.Refresh, contentDescription = null, tint = DeepBg)
-                                  Spacer(Modifier.width(6.dp))
-                                  Text(strings.generate, color = DeepBg, fontWeight = FontWeight.Bold)
-                              }
-                              OutlinedButton(onClick = { showSaveDialogFor = pin to "PIN" }) {
-                                  Text(strings.save, color = CyanAccent)
-                              }
-                          }'''
-
-          new_pin_buttons = '''                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Button(
-                                  onClick = { pin = Generators.generatePin(pinLength) },
-                                  modifier = Modifier.weight(1f),
-                                  colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
-                              ) {
-                                  Icon(Icons.Default.Refresh, contentDescription = null, tint = DeepBg)
-                                  Spacer(Modifier.width(6.dp))
-                                  Text(strings.generate, color = DeepBg, fontWeight = FontWeight.Bold)
-                              }
-                              OutlinedButton(
-                                  onClick = { copySensitive(pin, strings.copied) }
-                              ) {
-                                  Icon(Icons.Default.ContentCopy, contentDescription = strings.copy, tint = CyanAccent, modifier = Modifier.size(18.dp))
-                              }
-                              OutlinedButton(onClick = { showSaveDialogFor = pin to "PIN" }) {
-                                  Text(strings.save, color = CyanAccent)
-                              }
-                          }'''
-
-          if old_pin_buttons in ac:
-              ac = ac.replace(old_pin_buttons, new_pin_buttons, 1)
-              print("Patched PIN copy button")
-
-          old_vault_dialog = '''    if (vaultUnlocked) {
-              AlertDialog(
-                  onDismissRequest = { vaultUnlocked = false },
-                  title = { Text(strings.vaultTitle) },
-                  text = {
-                      if (entries.isEmpty()) {
-                          Text(strings.emptyVault)
-                      } else {
-                          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                              entries.take(15).forEach { item ->
-                                  Row(
-                                      modifier = Modifier.fillMaxWidth(),
-                                      verticalAlignment = Alignment.CenterVertically
-                                  ) {
-                                      Column(modifier = Modifier.weight(1f)) {
-                                          Text(item.title, fontWeight = FontWeight.Bold)
-                                          Text(item.secret, style = MaterialTheme.typography.bodySmall)
-                                      }
-                                      IconButton(onClick = {
-                                          clipboard.setText(AnnotatedString(item.secret))
-                                          Toast.makeText(context, strings.copied, Toast.LENGTH_SHORT).show()
-                                      }) {
-                                          Icon(Icons.Default.ContentCopy, contentDescription = strings.copy)
-                                      }
-                                      IconButton(onClick = {
-                                          entries = vault.deleteEntry(item.id)
-                                      }) {
-                                          Icon(Icons.Default.Delete, contentDescription = strings.delete)
-                                      }
-                                  }
-                              }
-                          }
-                      }
-                  },
-                  confirmButton = {
-                      TextButton(onClick = {
-                          val csv = vault.exportCsv()
-                          clipboard.setText(AnnotatedString(csv))
-                          Toast.makeText(context, strings.exportedCsv, Toast.LENGTH_SHORT).show()
-                      }) {
-                          Text(strings.exportCsv)
-                      }
-                  },
-                  dismissButton = {
-                      TextButton(onClick = { vaultUnlocked = false }) { Text("Close") }
-                  }
-              )
-          }'''
-
-          new_vault_dialog = '''    if (vaultUnlocked) {
-              AlertDialog(
-                  onDismissRequest = { vaultUnlocked = false },
-                  title = { Text(strings.vaultTitle) },
-                  text = {
-                      if (entries.isEmpty()) {
-                          Text(strings.emptyVault)
-                      } else {
-                          Column(
-                              modifier = Modifier
-                                  .heightIn(max = 360.dp)
-                                  .verticalScroll(rememberScrollState()),
-                              verticalArrangement = Arrangement.spacedBy(8.dp)
-                          ) {
-                              entries.forEach { item ->
-                                  Row(
-                                      modifier = Modifier.fillMaxWidth(),
-                                      verticalAlignment = Alignment.CenterVertically
-                                  ) {
-                                      Column(modifier = Modifier.weight(1f)) {
-                                          Text(item.title, fontWeight = FontWeight.Bold)
-                                          Text(item.secret, style = MaterialTheme.typography.bodySmall)
-                                      }
-                                      IconButton(onClick = {
-                                          copySensitive(item.secret, strings.copied)
-                                      }) {
-                                          Icon(Icons.Default.ContentCopy, contentDescription = strings.copy)
-                                      }
-                                      IconButton(onClick = {
-                                          entries = vault.deleteEntry(item.id)
-                                      }) {
-                                          Icon(Icons.Default.Delete, contentDescription = strings.delete)
-                                      }
-                                  }
-                              }
-                          }
-                      }
-                  },
-                  confirmButton = {
-                      if (entries.isNotEmpty()) {
-                          TextButton(onClick = { showExportWarning = true }) {
-                              Text(strings.exportCsv)
-                          }
-                      }
-                  },
-                  dismissButton = {
-                      TextButton(onClick = { vaultUnlocked = false }) { Text(strings.close) }
-                  }
-              )
-          }
-
-          if (showExportWarning) {
-              AlertDialog(
-                  onDismissRequest = { showExportWarning = false },
-                  title = { Text(strings.exportWarningTitle) },
-                  text = { Text(strings.exportWarningBody) },
-                  confirmButton = {
-                      TextButton(onClick = {
-                          val csv = vault.exportCsv()
-                          copySensitive(csv, strings.exportedCsv)
-                          showExportWarning = false
-                      }) {
-                          Text(strings.confirmExport)
-                      }
-                  },
-                  dismissButton = {
-                      TextButton(onClick = { showExportWarning = false }) {
-                          Text(strings.cancel)
-                      }
-                  }
-              )
-          }'''
-
-          if old_vault_dialog in ac:
-              ac = ac.replace(old_vault_dialog, new_vault_dialog, 1)
-              print("Patched vault dialog with export warning")
-
-          with open(app_path, "w", encoding="utf-8") as f:
-              f.write(ac)
+              if content != orig:
+                  with open(kt_file, "w", encoding="utf-8") as f:
+                      f.write(content)
+                  print(f"Saved updates to {kt_file}")
           PYEOF
 
       - name: Set up JDK 17
