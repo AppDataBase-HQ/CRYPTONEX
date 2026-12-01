@@ -52,12 +52,12 @@ jobs:
 
           echo "Source archive extracted successfully"
 
-      - name: Ensure AppCompat and Biometric dependencies
+      - name: Ensure AppCompat, Biometric and Activity-Compose dependencies
         shell: bash
         run: |
           set -e
           python3 - << 'PYEOF'
-          import os
+          import os, glob
 
           for gradle_file in ("project/app/build.gradle.kts", "project/app/build.gradle"):
               if not os.path.exists(gradle_file):
@@ -83,6 +83,13 @@ jobs:
                       "    implementation 'androidx.biometric:biometric:1.1.0'"
                   )
 
+              if "androidx.activity:activity-compose" not in content:
+                  deps_to_add.append(
+                      '    implementation("androidx.activity:activity-compose:1.9.3")'
+                      if is_kts else
+                      "    implementation 'androidx.activity:activity-compose:1.9.3'"
+                  )
+
               if deps_to_add and "dependencies {" in content:
                   updated = content.replace(
                       "dependencies {",
@@ -92,6 +99,19 @@ jobs:
                   with open(gradle_file, "w", encoding="utf-8") as f:
                       f.write(updated)
                   print(f"Updated {gradle_file} with:", deps_to_add)
+
+          for main_kt in glob.glob("project/app/src/main/**/MainActivity.kt", recursive=True):
+              with open(main_kt, "r", encoding="utf-8") as f:
+                  kt = f.read()
+              if "setContent" in kt and "import androidx.activity.compose.setContent" not in kt:
+                  lines = kt.splitlines()
+                  for i, line in enumerate(lines):
+                      if line.startswith("package "):
+                          lines.insert(i + 1, "\nimport androidx.activity.compose.setContent")
+                          break
+                  with open(main_kt, "w", encoding="utf-8") as f:
+                      f.write("\n".join(lines) + "\n")
+                  print(f"Added setContent import to {main_kt}")
           PYEOF
 
       - name: Set up JDK 17
