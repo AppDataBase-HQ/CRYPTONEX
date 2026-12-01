@@ -1,4 +1,4 @@
-name: Build CRYPTONEX APK
+name: Build and Test CRYPTONEX APK
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build & Test Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -419,4 +419,47 @@ jobs:
           name: CRYPTONEX-debug-apk
           path: project/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Enable KVM for Android Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Cloud Emulator & Monkey Stress Test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            mkdir -p test-results
+            APK_PATH=$(find project/app/build/outputs/apk -name "*.apk" | head -n 1)
+            echo "Installing $APK_PATH"
+            adb install -r "$APK_PATH"
+            adb logcat -c
+            adb shell monkey -p com.istratii.cryptonex -c android.intent.category.LAUNCHER 1
+            sleep 6
+            adb exec-out screencap -p > test-results/01_launch.png
+            adb shell monkey -p com.istratii.cryptonex --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 150 > test-results/monkey.log 2>&1 || true
+            sleep 3
+            adb exec-out screencap -p > test-results/02_after_stress_test.png
+            adb logcat -d > test-results/logcat.txt
+            if grep -q "FATAL EXCEPTION" test-results/logcat.txt; then
+              echo "CRASH DETECTED!"
+              grep -A 25 "FATAL EXCEPTION" test-results/logcat.txt
+              exit 1
+            fi
+            echo "CRYPTONEX passed cloud emulator test without crashes!"
+
+      - name: Upload Test Screenshots & Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CRYPTONEX-test-report
+          path: test-results/
           retention-days: 14
