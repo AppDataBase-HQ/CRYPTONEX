@@ -203,69 +203,25 @@ jobs:
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            set -e
-
             mkdir -p test-results
-
             APK=$(find project/app/build/outputs/apk/debug -type f -name '*.apk' | head -n 1)
-
-            if [ -z "$APK" ]; then
-              echo "ERROR: APK not found"
-              exit 1
-            fi
-
+            [ -n "$APK" ] || { echo "ERROR: APK not found"; exit 1; }
             adb install -r "$APK"
             adb logcat -c
-
-            adb shell monkey \
-              -p com.istratii.cryptonex \
-              -c android.intent.category.LAUNCHER 1
-
+            adb shell monkey -p com.istratii.cryptonex -c android.intent.category.LAUNCHER 1
             sleep 6
-
             APP_PID=$(adb shell pidof com.istratii.cryptonex || true)
             echo "CRYPTONEX PID after launch: $APP_PID"
-
-            if [ -z "$APP_PID" ]; then
-              echo "ERROR: CRYPTONEX failed to start"
-              adb logcat -d > test-results/logcat.txt
-              exit 1
-            fi
-
+            [ -n "$APP_PID" ] || { echo "ERROR: CRYPTONEX failed to start"; adb logcat -d > test-results/logcat.txt; exit 1; }
             adb exec-out screencap -p > test-results/01_launch.png
-
-            set +e
-            adb shell monkey \
-              -p com.istratii.cryptonex \
-              --pct-syskeys 0 \
-              --pct-appswitch 0 \
-              --throttle 100 \
-              -v 150 \
-              > test-results/monkey.log 2>&1
-            MONKEY_EXIT=$?
-            set -e
-
-            echo "Monkey exit code: $MONKEY_EXIT"
-
+            adb shell monkey -p com.istratii.cryptonex --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 150 > test-results/monkey.log 2>&1; MONKEY_EXIT=$?; echo "Monkey exit code: $MONKEY_EXIT"
             sleep 3
-
             APP_PID_AFTER=$(adb shell pidof com.istratii.cryptonex || true)
             echo "CRYPTONEX PID after stress test: $APP_PID_AFTER"
-
             adb exec-out screencap -p > test-results/02_after_stress_test.png
             adb logcat -d > test-results/logcat.txt
-
-            if [ "$MONKEY_EXIT" -ne 0 ]; then
-              echo "ERROR: Monkey stress test failed"
-              tail -n 50 test-results/monkey.log
-              exit 1
-            fi
-
-            if [ -z "$APP_PID_AFTER" ]; then
-              echo "ERROR: CRYPTONEX stopped after stress test"
-              exit 1
-            fi
-
+            [ "$MONKEY_EXIT" -eq 0 ] || { echo "ERROR: Monkey stress test failed"; tail -n 50 test-results/monkey.log; exit 1; }
+            [ -n "$APP_PID_AFTER" ] || { echo "ERROR: CRYPTONEX stopped after stress test"; exit 1; }
             echo "Emulator stress test completed"
 
       - name: Check application crash logs
