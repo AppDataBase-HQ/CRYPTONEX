@@ -238,10 +238,10 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Set up Gradle (if no wrapper)
+      - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.11.1'
 
       - name: Build debug APK
         working-directory: project
@@ -310,7 +310,11 @@ jobs:
       - name: Check Logs for App Crashes
         if: always()
         run: |
-          if [ -f test-results/logcat.txt ] && grep -A 30 "FATAL EXCEPTION" test-results/logcat.txt | grep -q "com.istratii.cryptonex"; then
+          if [ ! -f test-results/logcat.txt ]; then
+            echo "Skipping crash check: emulator test did not run."
+            exit 0
+          fi
+          if grep -A 30 "FATAL EXCEPTION" test-results/logcat.txt | grep -q "com.istratii.cryptonex"; then
             echo "CRASH DETECTED IN CRYPTONEX!"
             grep -A 30 "FATAL EXCEPTION" test-results/logcat.txt
             exit 1
