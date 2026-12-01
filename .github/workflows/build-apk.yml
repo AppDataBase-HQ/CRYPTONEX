@@ -480,7 +480,7 @@ jobs:
           }
           var showExportWarning by remember { mutableStateOf(false) }
 
-      ''' + sensitive_helper
+          ''' + sensitive_helper
 
           if old_state_block in ac:
               ac = ac.replace(old_state_block, new_state_block, 1)
@@ -493,6 +493,12 @@ jobs:
           if ac_updated != ac:
               ac = ac_updated
               print("Updated password length slider minimum to 8")
+
+          old_pwd_buttons = '''                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                              Button(
+                                  onClick = {
+                                      password = Generators.generatePassword(
+                                          pwdLength, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
                                       )
                                   },
                                   modifier = Modifier.weight(1f),
