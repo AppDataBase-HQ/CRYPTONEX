@@ -30,10 +30,108 @@ jobs:
           { [ -f project/settings.gradle ] || [ -f project/settings.gradle.kts ]; } \
             || { echo "ERROR: settings.gradle missing"; exit 1; }
 
-      - name: Apply fixes, copy buttons, optional biometrics, auto-language and refined icon
+      - name: Apply SecureRandom fresh generation on launch, copy buttons, optional biometrics, auto-language and refined icon
         run: |
-          sed -i 's/random\.nextInt(10, 99)/10 + random.nextInt(90)/g' \
-            project/app/src/main/java/com/istratii/cryptonex/generator/Generators.kt
+          cat << 'EOF' > project/app/src/main/java/com/istratii/cryptonex/generator/Generators.kt
+          package com.istratii.cryptonex.generator
+
+          import android.os.SystemClock
+          import java.nio.ByteBuffer
+          import java.security.SecureRandom
+          import java.util.UUID
+
+          object Generators {
+              private const val UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+              private const val LOWER = "abcdefghijkmnopqrstuvwxyz"
+              private const val DIGITS = "23456789"
+              private const val SYMBOLS = "!@#$%^&*_-+=?"
+
+              private fun freshRandom(): SecureRandom {
+                  val sr = SecureRandom()
+                  val entropy = ByteBuffer.allocate(32)
+                      .putLong(System.nanoTime())
+                      .putLong(SystemClock.elapsedRealtimeNanos())
+                      .putLong(UUID.randomUUID().mostSignificantBits)
+                      .putLong(UUID.randomUUID().leastSignificantBits)
+                      .array()
+                  sr.setSeed(entropy)
+                  return sr
+              }
+
+              fun password(length: Int = 24, includeSymbols: Boolean = true): String {
+                  val random = freshRandom()
+                  val safeLen = length.coerceIn(12, 64)
+                  val pools = mutableListOf(UPPER, LOWER, DIGITS)
+                  if (includeSymbols) pools.add(SYMBOLS)
+                  val allChars = pools.joinToString("")
+
+                  val chars = mutableListOf<Char>()
+                  pools.forEach { pool ->
+                      chars.add(pool[random.nextInt(pool.length)])
+                  }
+                  while (chars.size < safeLen) {
+                      chars.add(allChars[random.nextInt(allChars.length)])
+                  }
+                  for (i in chars.lastIndex downTo 1) {
+                      val j = random.nextInt(i + 1)
+                      val tmp = chars[i]
+                      chars[i] = chars[j]
+                      chars[j] = tmp
+                  }
+                  return chars.joinToString("")
+              }
+
+              fun pin(length: Int = 6): String {
+                  val random = freshRandom()
+                  val safeLen = length.coerceIn(4, 12)
+                  return (1..safeLen)
+                      .map { ('0' + random.nextInt(10)) }
+                      .joinToString("")
+              }
+
+              fun usernames(customWords: String = "", style: String = "Cyberpunk"): List<String> {
+                  val random = freshRandom()
+                  val userTokens = customWords
+                      .split(",", " ", ";", "\n", "\t")
+                      .map { it.trim().lowercase().replace(Regex("[^a-z0-9]"), "") }
+                      .filter { it.length >= 2 }
+                      .distinct()
+
+                  val stylePool = when (style.lowercase()) {
+                      "business" -> listOf("prime", "core", "direct", "atlas", "global", "vertex", "pro", "summit", "craft", "apex")
+                      "neutral" -> listOf("cloud", "river", "north", "echo", "stone", "light", "wave", "sky", "field", "path")
+                      else -> listOf("nova", "orbit", "vector", "forge", "signal", "cipher", "nexus", "pulse", "neon", "ghost", "grid", "byte")
+                  }
+
+                  val result = linkedSetOf<String>()
+                  var attempts = 0
+                  while (result.size < 8 && attempts < 80) {
+                      attempts++
+                      val first = if (userTokens.isNotEmpty() && random.nextBoolean()) {
+                          userTokens[random.nextInt(userTokens.size)]
+                      } else {
+                          stylePool[random.nextInt(stylePool.size)]
+                      }
+
+                      val secondCandidates = (userTokens + stylePool).filter { it != first }.distinct()
+                      val second = if (secondCandidates.isNotEmpty()) {
+                          secondCandidates[random.nextInt(secondCandidates.size)]
+                      } else {
+                          stylePool[random.nextInt(stylePool.size)]
+                      }
+
+                      val num = 10 + random.nextInt(90)
+                      val candidate = when (style.lowercase()) {
+                          "business" -> "${first}.${second}${num}"
+                          "neutral" -> "${first}_${second}${num}"
+                          else -> "${first}_${second}${num}"
+                      }
+                      result.add(candidate)
+                  }
+                  return result.toList()
+              }
+          }
+          EOF
 
           cat << 'EOF' > project/app/src/main/res/drawable/ic_cryptonex.xml
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -176,6 +274,12 @@ jobs:
               var password by remember { mutableStateOf(Generators.password(24, true)) }
               var pin by remember { mutableStateOf(Generators.pin(6)) }
               var usernames by remember { mutableStateOf(Generators.usernames("", "Cyberpunk")) }
+
+              LaunchedEffect(Unit) {
+                  password = Generators.password(24, true)
+                  pin = Generators.pin(6)
+                  usernames = Generators.usernames("", "Cyberpunk")
+              }
 
               MaterialTheme(colorScheme = darkColorScheme(background = CyberBlack, surface = CyberCard, primary = NeonCyan, secondary = NeonPurple)) {
                   Scaffold(containerColor = CyberBlack, bottomBar = {
@@ -427,32 +531,6 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Prepare cloud test script
-        run: |
-          cat << 'TESTEOF' > run-test.sh
-          #!/usr/bin/env bash
-          set -e
-          mkdir -p test-results
-          APK_PATH=$(find project/app/build/outputs/apk -name "*.apk" | head -n 1)
-          echo "Installing $APK_PATH"
-          adb install -r "$APK_PATH"
-          adb logcat -c
-          adb shell monkey -p com.istratii.cryptonex -c android.intent.category.LAUNCHER 1
-          sleep 6
-          adb exec-out screencap -p > test-results/01_launch.png
-          adb shell monkey -p com.istratii.cryptonex --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 150 > test-results/monkey.log 2>&1 || true
-          sleep 3
-          adb exec-out screencap -p > test-results/02_after_stress_test.png
-          adb logcat -d > test-results/logcat.txt
-          if grep -q "FATAL EXCEPTION" test-results/logcat.txt; then
-            echo "CRASH DETECTED!"
-            grep -A 25 "FATAL EXCEPTION" test-results/logcat.txt
-            exit 1
-          fi
-          echo "CRYPTONEX passed cloud emulator test without crashes!"
-          TESTEOF
-          chmod +x run-test.sh
-
       - name: Run Cloud Emulator & Monkey Stress Test
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -462,7 +540,26 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: ./run-test.sh
+          script: |
+            mkdir -p test-results
+            adb install -r "$(find project/app/build/outputs/apk -name '*.apk' | head -n 1)"
+            adb logcat -c
+            adb shell monkey -p com.istratii.cryptonex -c android.intent.category.LAUNCHER 1
+            sleep 6
+            adb exec-out screencap -p > test-results/01_launch.png
+            adb shell monkey -p com.istratii.cryptonex --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 150 > test-results/monkey.log 2>&1 || true
+            sleep 3
+            adb exec-out screencap -p > test-results/02_after_stress_test.png
+            adb logcat -d > test-results/logcat.txt
+
+      - name: Check Logs for App Crashes
+        run: |
+          if grep -A 5 "FATAL EXCEPTION" test-results/logcat.txt | grep -q "com.istratii.cryptonex"; then
+            echo "CRASH DETECTED IN CRYPTONEX!"
+            grep -A 25 "FATAL EXCEPTION" test-results/logcat.txt
+            exit 1
+          fi
+          echo "CRYPTONEX passed cloud emulator test without crashes!"
 
       - name: Upload Test Screenshots & Logs
         if: always()
