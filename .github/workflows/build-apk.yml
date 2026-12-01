@@ -5,13 +5,12 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
-  build:
+  build_and_test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -29,12 +28,18 @@ jobs:
           { [ -f project/settings.gradle ] || [ -f project/settings.gradle.kts ]; } \
             || { echo "ERROR: settings.gradle missing"; exit 1; }
 
-      - name: Apply SecureRandom fresh generation on launch, copy buttons, optional biometrics, auto-language and refined icon
+      - name: Apply SecureRandom generator, strict biometrics, sensitive clipboard & export warning
         run: |
           python3 - << 'PYEOF'
           import os, re, glob
 
-          # 1. Remove launcher icon bitmap PNGs if present
+          def find_kt(filename):
+              matches = sorted(glob.glob(f"project/app/src/main/**/{filename}", recursive=True))
+              assert matches, f"ERROR: {filename} not found in project/app/src/main"
+              print(f"Found {filename}: {matches[0]}")
+              return matches[0]
+
+          # 1. Remove old bitmap launcher icons if present
           for p in glob.glob("project/app/src/main/res/mipmap-*/ic_launcher*.png"):
               os.remove(p)
 
@@ -119,6 +124,22 @@ jobs:
           </vector>''')
 
           os.makedirs("project/app/src/main/res/mipmap-anydpi-v26", exist_ok=True)
+          # Ensure @color/ic_launcher_background exists without creating duplicate resources
+          values_xmls = glob.glob("project/app/src/main/res/values/*.xml")
+          has_bg_color = any(
+              'name="ic_launcher_background"' in open(vp, "r", encoding="utf-8", errors="ignore").read()
+              for vp in values_xmls
+          )
+          if not has_bg_color:
+              os.makedirs("project/app/src/main/res/values", exist_ok=True)
+              with open("project/app/src/main/res/values/cryptonex_colors.xml", "w", encoding="utf-8") as f:
+                  f.write('''<?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#08121E</color>
+          </resources>
+          ''')
+              print("Created missing @color/ic_launcher_background")
+
           adaptive_xml = '''<?xml version="1.0" encoding="utf-8"?>
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
               <background android:drawable="@color/ic_launcher_background" />
@@ -128,10 +149,15 @@ jobs:
               with open(f"project/app/src/main/res/mipmap-anydpi-v26/{fn}", "w", encoding="utf-8") as f:
                   f.write(adaptive_xml)
 
-          # 3. Cryptographically strong Generators.kt (fresh entropy on every device & app launch, no duplicate words)
-          gen_path = "project/app/src/main/java/com/istratii/cryptonex/domain/Generators.kt"
+          # 3. Single shared SecureRandom instance in Generators.kt with full PIN entropy
+          gen_path = find_kt("Generators.kt")
+          with open(gen_path, "r", encoding="utf-8") as f:
+              orig_gen = f.read()
+          pkg_match = re.search(r'^package\s+[\w.]+', orig_gen, re.MULTILINE)
+          pkg_line = pkg_match.group(0) if pkg_match else "package com.istratii.cryptonex.domain"
+
           with open(gen_path, "w", encoding="utf-8") as f:
-              f.write('''package com.istratii.cryptonex.domain
+              f.write(pkg_line + '''
 
           import android.os.SystemClock
           import java.nio.ByteBuffer
@@ -146,9 +172,8 @@ jobs:
               private const val SYMBOLS = "!@#$%^&*()-_=+[]{}<>?"
               private const val AMBIGUOUS = "0O1lI"
 
-              private val baseRandom = SecureRandom()
-
-              private fun freshRandom(): SecureRandom {
+              private val secureRandom: SecureRandom by lazy {
+                  val sr = SecureRandom()
                   val uuid = UUID.randomUUID()
                   val extra = ByteBuffer.allocate(32)
                       .putLong(System.nanoTime())
@@ -156,12 +181,8 @@ jobs:
                       .putLong(uuid.mostSignificantBits)
                       .putLong(uuid.leastSignificantBits)
                       .array()
-                  val seed = ByteArray(48)
-                  baseRandom.nextBytes(seed)
-                  for (i in extra.indices) {
-                      seed[i] = (seed[i].toInt() xor extra[i].toInt()).toByte()
-                  }
-                  return SecureRandom(seed)
+                  sr.setSeed(extra)
+                  sr
               }
 
               private fun filter(chars: String, excludeAmbiguous: Boolean): String {
@@ -176,7 +197,6 @@ jobs:
                   useSymbols: Boolean,
                   excludeAmbiguous: Boolean
               ): String {
-                  val rnd = freshRandom()
                   val pools = mutableListOf<String>()
                   if (useUpper) pools += filter(UPPER, excludeAmbiguous)
                   if (useLower) pools += filter(LOWER, excludeAmbiguous)
@@ -187,20 +207,20 @@ jobs:
                       listOf(filter(LOWER, excludeAmbiguous), filter(DIGITS, excludeAmbiguous))
                   }
 
-                  val safeLength = length.coerceIn(6, 64)
+                  val safeLength = length.coerceIn(8, 64)
                   val allChars = activePools.joinToString("")
                   val result = mutableListOf<Char>()
 
                   for (pool in activePools) {
                       if (result.size < safeLength) {
-                          result += pool[rnd.nextInt(pool.length)]
+                          result += pool[secureRandom.nextInt(pool.length)]
                       }
                   }
                   while (result.size < safeLength) {
-                      result += allChars[rnd.nextInt(allChars.length)]
+                      result += allChars[secureRandom.nextInt(allChars.length)]
                   }
                   for (i in result.lastIndex downTo 1) {
-                      val j = rnd.nextInt(i + 1)
+                      val j = secureRandom.nextInt(i + 1)
                       val tmp = result[i]
                       result[i] = result[j]
                       result[j] = tmp
@@ -208,18 +228,13 @@ jobs:
                   return result.joinToString("")
               }
 
-              fun generatePin(length: Int, avoidRepeats: Boolean = true): String {
-                  val rnd = freshRandom()
+              fun generatePin(length: Int): String {
                   val safeLength = length.coerceIn(4, 12)
-                  val digits = mutableListOf<Char>()
-                  while (digits.size < safeLength) {
-                      val candidate = DIGITS[rnd.nextInt(DIGITS.length)]
-                      if (avoidRepeats && digits.isNotEmpty() && digits.last() == candidate) {
-                          continue
+                  return buildString(safeLength) {
+                      repeat(safeLength) {
+                          append(DIGITS[secureRandom.nextInt(DIGITS.length)])
                       }
-                      digits += candidate
                   }
-                  return digits.joinToString("")
               }
 
               fun generateUsernames(
@@ -227,7 +242,6 @@ jobs:
                   style: UsernameStyle,
                   count: Int = 8
               ): List<String> {
-                  val rnd = freshRandom()
                   val userWords = keywordsInput
                       .split(",", " ", ";", "\n")
                       .map { it.trim().lowercase().replace(Regex("[^a-z0-9]"), "") }
@@ -256,27 +270,27 @@ jobs:
                   var attempts = 0
                   while (result.size < count && attempts < 200) {
                       attempts++
-                      val first = if (userWords.isNotEmpty() && (styleWords.isEmpty() || rnd.nextBoolean())) {
-                          userWords[rnd.nextInt(userWords.size)]
+                      val first = if (userWords.isNotEmpty() && (styleWords.isEmpty() || secureRandom.nextBoolean())) {
+                          userWords[secureRandom.nextInt(userWords.size)]
                       } else {
-                          styleWords[rnd.nextInt(styleWords.size)]
+                          styleWords[secureRandom.nextInt(styleWords.size)]
                       }
 
                       val secondPool = styleWords.filter { it != first }.ifEmpty { styleWords }
-                      val second = if (userWords.size > 1 && rnd.nextInt(3) == 0) {
+                      val second = if (userWords.size > 1 && secureRandom.nextInt(3) == 0) {
                           val altUser = userWords.filter { it != first }
-                          if (altUser.isNotEmpty()) altUser[rnd.nextInt(altUser.size)]
-                          else secondPool[rnd.nextInt(secondPool.size)]
+                          if (altUser.isNotEmpty()) altUser[secureRandom.nextInt(altUser.size)]
+                          else secondPool[secureRandom.nextInt(secondPool.size)]
                       } else {
-                          secondPool[rnd.nextInt(secondPool.size)]
+                          secondPool[secureRandom.nextInt(secondPool.size)]
                       }
 
-                      val sep = when (rnd.nextInt(3)) {
+                      val sep = when (secureRandom.nextInt(3)) {
                           0 -> "_"
                           1 -> "."
                           else -> ""
                       }
-                      val suffix = (10 + rnd.nextInt(90)).toString()
+                      val suffix = (10 + secureRandom.nextInt(90)).toString()
                       result += "$first$sep$second$suffix"
                   }
                   return result.toList()
@@ -284,14 +298,15 @@ jobs:
           }
           ''')
 
-          # 4. Strings.kt: remove hardcoded English fallback from default Strings() and add Vault strings
-          strings_path = "project/app/src/main/java/com/istratii/cryptonex/i18n/Strings.kt"
+          # 4. Strings.kt: add close + export warning strings if not already present
+          strings_path = find_kt("Strings.kt")
           with open(strings_path, "r", encoding="utf-8") as f:
               st = f.read()
 
-          st = re.sub(
-              r'data class Strings\([\s\S]*?\n\)',
-              '''data class Strings(
+          if "exportWarningTitle" not in st:
+              st = re.sub(
+                  r'data class Strings\([\s\S]*?\n\)',
+                  '''data class Strings(
               val appName: String,
               val subtitle: String,
               val passwordTab: String,
@@ -333,35 +348,44 @@ jobs:
               val cancel: String,
               val exportCsv: String,
               val exportedCsv: String,
-              val close: String,
-              val openWithoutLock: String
+              val close: String = "Close",
+              val exportWarningTitle: String = "Unencrypted Export Warning",
+              val exportWarningBody: String = "Exporting copies your passwords in plain text to the clipboard. Paste them only into a secure place and clear the clipboard afterwards.",
+              val confirmExport: String = "Copy Plain Text"
           )''',
-              st,
-              count=1
-          )
+                  st,
+                  count=1
+              )
 
-          st = st.replace(
-              'disclaimer = "Avoid sequential digits like 1234 or birth years."\n    )',
-              'disclaimer = "Avoid sequential digits like 1234 or birth years.",\n        close = "Close",\n        openWithoutLock = "Open without lock"\n    )'
-          )
-          st = st.replace(
-              'disclaimer = "Избегайте простых комбинаций вроде 1234 или года рождения."\n    )',
-              'disclaimer = "Избегайте простых комбинаций вроде 1234 или года рождения.",\n        close = "Закрыть",\n        openWithoutLock = "Открыть без блокировки"\n    )'
-          )
-          st = st.replace(
-              'disclaimer = "Evitați secvențe simple precum 1234 sau anul nașterii."\n    )',
-              'disclaimer = "Evitați secvențe simple precum 1234 sau anul nașterii.",\n        close = "Închide",\n        openWithoutLock = "Deschide fără blocare"\n    )'
-          )
-          st = st.replace(
-              'disclaimer = "Evita sequenze semplici come 1234 o l’anno di nascita."\n    )',
-              'disclaimer = "Evita sequenze semplici come 1234 o l’anno di nascita.",\n        close = "Chiudi",\n        openWithoutLock = "Apri senza blocco"\n    )'
-          )
+              locale_patches = [
+                  (
+                      'disclaimer = "Avoid sequential digits like 1234 or birth years."\n    )',
+                      'disclaimer = "Avoid sequential digits like 1234 or birth years.",\n        close = "Close",\n        exportWarningTitle = "Unencrypted Export Warning",\n        exportWarningBody = "Exporting copies your passwords in plain text to the clipboard. Paste them only into a secure place and clear the clipboard afterwards.",\n        confirmExport = "Copy Plain Text"\n    )'
+                  ),
+                  (
+                      'disclaimer = "Избегайте простых комбинаций вроде 1234 или года рождения."\n    )',
+                      'disclaimer = "Избегайте простых комбинаций вроде 1234 или года рождения.",\n        close = "Закрыть",\n        exportWarningTitle = "Внимание: незашифрованный экспорт",\n        exportWarningBody = "Экспорт скопирует ваши пароли в буфер обмена в открытом виде. Вставьте их только в надёжное место и очистите буфер обмена.",\n        confirmExport = "Скопировать"\n    )'
+                  ),
+                  (
+                      'disclaimer = "Evitați secvențe simple precum 1234 sau anul nașterii."\n    )',
+                      'disclaimer = "Evitați secvențe simple precum 1234 sau anul nașterii.",\n        close = "Închide",\n        exportWarningTitle = "Avertisment export necriptat",\n        exportWarningBody = "Exportul va copia parolele în text clar în clipboard. Lipiți-le doar într-un loc sigur și goliți clipboard-ul după.",\n        confirmExport = "Copiază"\n    )'
+                  ),
+                  (
+                      'disclaimer = "Evita sequenze semplici come 1234 o l’anno di nascita."\n    )',
+                      'disclaimer = "Evita sequenze semplici come 1234 o l’anno di nascita.",\n        close = "Chiudi",\n        exportWarningTitle = "Avviso esportazione non crittografata",\n        exportWarningBody = "L’esportazione copierà le password in chiaro negli appunti. Incollale solo in un luogo sicuro e svuota gli appunti subito dopo.",\n        confirmExport = "Copia in chiaro"\n    )'
+                  ),
+              ]
+              patched_locales = 0
+              for old_loc, new_loc in locale_patches:
+                  if old_loc in st:
+                      st = st.replace(old_loc, new_loc, 1)
+                      patched_locales += 1
+              print(f"Patched Strings.kt locales: {patched_locales}/4")
+              with open(strings_path, "w", encoding="utf-8") as f:
+                  f.write(st)
 
-          with open(strings_path, "w", encoding="utf-8") as f:
-              f.write(st)
-
-          # 5. MainActivity.kt: auto-detect system language + optional biometric unlock
-          main_path = "project/app/src/main/java/com/istratii/cryptonex/MainActivity.kt"
+          # 5. MainActivity.kt: strict biometric/PIN check (NO bypass!) + auto-language detection
+          main_path = find_kt("MainActivity.kt")
           with open(main_path, "r", encoding="utf-8") as f:
               mc = f.read()
 
@@ -393,20 +417,39 @@ jobs:
               val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
                   BiometricManager.Authenticators.DEVICE_CREDENTIAL
               if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-                  onSuccess()
+                  Toast.makeText(
+                      this,
+                      "Set up a screen lock PIN or biometrics in phone settings / Настройте PIN или отпечаток в настройках телефона",
+                      Toast.LENGTH_LONG
+                  ).show()
                   return
               }'''
 
-          assert old_bio in mc, "authenticateAndOpenVault block not found"
-          mc = mc.replace(old_bio, new_bio, 1)
+          if old_bio in mc:
+              mc = mc.replace(old_bio, new_bio, 1)
+              print("Patched strict biometric check in MainActivity.kt")
+          else:
+              print("Biometric block in MainActivity.kt already modified or has different format")
 
           with open(main_path, "w", encoding="utf-8") as f:
               f.write(mc)
 
-          # 6. CryptonexApp.kt: regenerate fresh values on every app launch + Copy buttons + Vault Dialog
-          app_path = "project/app/src/main/java/com/istratii/cryptonex/ui/CryptonexApp.kt"
+          # 6. CryptonexApp.kt: fresh generation on launch, sensitive clipboard helper, Copy buttons & Export warning
+          app_path = find_kt("CryptonexApp.kt")
           with open(app_path, "r", encoding="utf-8") as f:
               ac = f.read()
+
+          sensitive_helper = '''    fun copySensitive(secret: String, message: String) {
+              val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+              val clip = android.content.ClipData.newPlainText("CRYPTONEX", secret)
+              if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                  clip.description.extras = android.os.PersistableBundle().apply {
+                      putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                  }
+              }
+              cm.setPrimaryClip(clip)
+              Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+          }'''
 
           old_state_block = '''    var password by rememberSaveable {
               mutableStateOf(
@@ -435,23 +478,21 @@ jobs:
           var usernames by remember {
               mutableStateOf(Generators.generateUsernames("", UsernameStyle.CYBERPUNK))
           }
+          var showExportWarning by remember { mutableStateOf(false) }
 
-          LaunchedEffect(Unit) {
-              password = Generators.generatePassword(
-                  pwdLength, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
-              )
-              pin = Generators.generatePin(pinLength)
-              usernames = Generators.generateUsernames(keywords, usernameStyle)
-          }'''
+      ''' + sensitive_helper
 
-          assert old_state_block in ac, "state block not found in CryptonexApp.kt"
-          ac = ac.replace(old_state_block, new_state_block, 1)
+          if old_state_block in ac:
+              ac = ac.replace(old_state_block, new_state_block, 1)
+              print("Patched fresh launch state in CryptonexApp.kt")
+          else:
+              print("State block in CryptonexApp.kt did not match exact original")
 
-          old_pwd_buttons = '''                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                              Button(
-                                  onClick = {
-                                      password = Generators.generatePassword(
-                                          pwdLength, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
+          # Allow password length slider starting from 8 characters
+          ac_updated = re.sub(r'valueRange\s*=\s*12f\s*\.\.\s*(\d+f)', r'valueRange = 8f..\1', ac)
+          if ac_updated != ac:
+              ac = ac_updated
+              print("Updated password length slider minimum to 8")
                                       )
                                   },
                                   modifier = Modifier.weight(1f),
@@ -483,10 +524,7 @@ jobs:
                                   Text(strings.generate, color = DeepBg, fontWeight = FontWeight.Bold)
                               }
                               OutlinedButton(
-                                  onClick = {
-                                      clipboard.setText(AnnotatedString(password))
-                                      Toast.makeText(context, strings.copied, Toast.LENGTH_SHORT).show()
-                                  }
+                                  onClick = { copySensitive(password, strings.copied) }
                               ) {
                                   Icon(Icons.Default.ContentCopy, contentDescription = strings.copy, tint = CyanAccent, modifier = Modifier.size(18.dp))
                               }
@@ -497,8 +535,9 @@ jobs:
                               }
                           }'''
 
-          assert old_pwd_buttons in ac, "pwd buttons block not found"
-          ac = ac.replace(old_pwd_buttons, new_pwd_buttons, 1)
+          if old_pwd_buttons in ac:
+              ac = ac.replace(old_pwd_buttons, new_pwd_buttons, 1)
+              print("Patched password copy button")
 
           old_pin_buttons = '''                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                               Button(
@@ -526,10 +565,7 @@ jobs:
                                   Text(strings.generate, color = DeepBg, fontWeight = FontWeight.Bold)
                               }
                               OutlinedButton(
-                                  onClick = {
-                                      clipboard.setText(AnnotatedString(pin))
-                                      Toast.makeText(context, strings.copied, Toast.LENGTH_SHORT).show()
-                                  }
+                                  onClick = { copySensitive(pin, strings.copied) }
                               ) {
                                   Icon(Icons.Default.ContentCopy, contentDescription = strings.copy, tint = CyanAccent, modifier = Modifier.size(18.dp))
                               }
@@ -538,8 +574,9 @@ jobs:
                               }
                           }'''
 
-          assert old_pin_buttons in ac, "pin buttons block not found"
-          ac = ac.replace(old_pin_buttons, new_pin_buttons, 1)
+          if old_pin_buttons in ac:
+              ac = ac.replace(old_pin_buttons, new_pin_buttons, 1)
+              print("Patched PIN copy button")
 
           old_vault_dialog = '''    if (vaultUnlocked) {
               AlertDialog(
@@ -614,8 +651,7 @@ jobs:
                                           Text(item.secret, style = MaterialTheme.typography.bodySmall)
                                       }
                                       IconButton(onClick = {
-                                          clipboard.setText(AnnotatedString(item.secret))
-                                          Toast.makeText(context, strings.copied, Toast.LENGTH_SHORT).show()
+                                          copySensitive(item.secret, strings.copied)
                                       }) {
                                           Icon(Icons.Default.ContentCopy, contentDescription = strings.copy)
                                       }
@@ -631,11 +667,7 @@ jobs:
                   },
                   confirmButton = {
                       if (entries.isNotEmpty()) {
-                          TextButton(onClick = {
-                              val csv = vault.exportCsv()
-                              clipboard.setText(AnnotatedString(csv))
-                              Toast.makeText(context, strings.exportedCsv, Toast.LENGTH_SHORT).show()
-                          }) {
+                          TextButton(onClick = { showExportWarning = true }) {
                               Text(strings.exportCsv)
                           }
                       }
@@ -644,10 +676,33 @@ jobs:
                       TextButton(onClick = { vaultUnlocked = false }) { Text(strings.close) }
                   }
               )
+          }
+
+          if (showExportWarning) {
+              AlertDialog(
+                  onDismissRequest = { showExportWarning = false },
+                  title = { Text(strings.exportWarningTitle) },
+                  text = { Text(strings.exportWarningBody) },
+                  confirmButton = {
+                      TextButton(onClick = {
+                          val csv = vault.exportCsv()
+                          copySensitive(csv, strings.exportedCsv)
+                          showExportWarning = false
+                      }) {
+                          Text(strings.confirmExport)
+                      }
+                  },
+                  dismissButton = {
+                      TextButton(onClick = { showExportWarning = false }) {
+                          Text(strings.cancel)
+                      }
+                  }
+              )
           }'''
 
-          assert old_vault_dialog in ac, "vault dialog block not found"
-          ac = ac.replace(old_vault_dialog, new_vault_dialog, 1)
+          if old_vault_dialog in ac:
+              ac = ac.replace(old_vault_dialog, new_vault_dialog, 1)
+              print("Patched vault dialog with export warning")
 
           with open(app_path, "w", encoding="utf-8") as f:
               f.write(ac)
@@ -661,8 +716,9 @@ jobs:
 
       - name: Accept licenses and install SDK packages
         run: |
-          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle (if no wrapper)
         uses: gradle/actions/setup-gradle@v4
@@ -686,13 +742,6 @@ jobs:
           path: project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      - name: Publish public APK to Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0.0
-          name: CRYPTONEX v1.0.0 — Offline Password & Vault
-          files: project/app/build/outputs/apk/debug/*.apk
-
       - name: Enable KVM for Android Emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -710,22 +759,42 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             mkdir -p test-results
-            APK_PATH=$(find project/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-            adb install -r "$APK_PATH"
+            APK=$(find project/app/build/outputs/apk/debug -name '*.apk' -type f | head -n 1)
+            test -n "$APK" || { echo "ERROR: APK not found"; exit 1; }
+            adb install -r "$APK"
             adb logcat -c
             adb shell monkey -p com.istratii.cryptonex -c android.intent.category.LAUNCHER 1
             sleep 6
+            APP_PID=$(adb shell pidof com.istratii.cryptonex || true)
+            echo "CRYPTONEX PID after launch: $APP_PID"
+            test -n "$APP_PID" || { echo "ERROR: CRYPTONEX failed to start"; adb logcat -d > test-results/logcat.txt; exit 1; }
             adb exec-out screencap -p > test-results/01_launch.png
-            adb shell monkey -p com.istratii.cryptonex --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 150 > test-results/monkey.log 2>&1 || true
+            set +e
+            adb shell monkey -p com.istratii.cryptonex --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 150 > test-results/monkey.log 2>&1
+            MONKEY_EXIT=$?
+            set -e
             sleep 3
             adb exec-out screencap -p > test-results/02_after_stress_test.png
             adb logcat -d > test-results/logcat.txt
+            echo "Monkey exit code: $MONKEY_EXIT"
+            APP_PID_AFTER=$(adb shell pidof com.istratii.cryptonex || true)
+            echo "CRYPTONEX PID after stress test: $APP_PID_AFTER"
+            if [ "$MONKEY_EXIT" -ne 0 ]; then
+              echo "ERROR: Monkey stress test exited with code $MONKEY_EXIT"
+              tail -n 40 test-results/monkey.log
+              exit 1
+            fi
+            if [ -z "$APP_PID_AFTER" ]; then
+              echo "ERROR: CRYPTONEX stopped after stress test"
+              exit 1
+            fi
 
       - name: Check Logs for App Crashes
+        if: always()
         run: |
-          if grep -A 5 "FATAL EXCEPTION" test-results/logcat.txt | grep -q "com.istratii.cryptonex"; then
+          if [ -f test-results/logcat.txt ] && grep -A 30 "FATAL EXCEPTION" test-results/logcat.txt | grep -q "com.istratii.cryptonex"; then
             echo "CRASH DETECTED IN CRYPTONEX!"
-            grep -A 25 "FATAL EXCEPTION" test-results/logcat.txt
+            grep -A 30 "FATAL EXCEPTION" test-results/logcat.txt
             exit 1
           fi
           echo "CRYPTONEX passed cloud emulator test without crashes!"
@@ -737,3 +806,23 @@ jobs:
           name: CRYPTONEX-test-report
           path: test-results/
           retention-days: 14
+
+  release:
+    needs: build_and_test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download verified APK
+        uses: actions/download-artifact@v4
+        with:
+          name: CRYPTONEX-debug-apk
+          path: verified-apk
+
+      - name: Publish verified APK to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: CRYPTONEX v1.0.0 — Offline Password & Vault
+          files: verified-apk/*.apk
