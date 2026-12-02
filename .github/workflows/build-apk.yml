@@ -932,13 +932,24 @@ jobs:
           mkdir -p test-results
           echo "Installing APK: $APK_PATH ($APP_PACKAGE)"
           adb install -r "$APK_PATH"
+          sleep 3
+          LAUNCH_COMPONENT=$(adb shell cmd package resolve-activity --brief \
+            -a android.intent.action.MAIN \
+            -c android.intent.category.LAUNCHER \
+            "$APP_PACKAGE" | tail -n 1 | tr -d '\r')
+          if [[ "$LAUNCH_COMPONENT" != */* ]]; then
+            echo "ERROR: Could not resolve launcher activity for $APP_PACKAGE: $LAUNCH_COMPONENT"
+            adb shell dumpsys package "$APP_PACKAGE" | tail -n 120 || true
+            exit 1
+          fi
+          echo "Resolved launcher: $LAUNCH_COMPONENT"
 
           # --- 1. Dark Mode Launch Test ---
           echo "=== Test 1: Dark Mode Launch ==="
           adb shell cmd uimode night yes
           adb shell am force-stop "$APP_PACKAGE" || true
           adb logcat -c
-          adb shell monkey -p "$APP_PACKAGE" -c android.intent.category.LAUNCHER 1
+          adb shell am start -W -n "$LAUNCH_COMPONENT"
           sleep 5
           adb exec-out screencap -p > test-results/01_launch_dark.png
           adb logcat -d > test-results/logcat_dark.txt
@@ -954,7 +965,7 @@ jobs:
           adb shell am force-stop "$APP_PACKAGE" || true
           adb shell cmd uimode night no
           adb logcat -c
-          adb shell monkey -p "$APP_PACKAGE" -c android.intent.category.LAUNCHER 1
+          adb shell am start -W -n "$LAUNCH_COMPONENT"
           sleep 5
           adb exec-out screencap -p > test-results/02_launch_light.png
           adb logcat -d > test-results/logcat_light.txt
@@ -974,7 +985,8 @@ jobs:
             --pct-syskeys 0 \
             --pct-appswitch 0 \
             --throttle 100 \
-            -v 150 \
+            -s 150 \
+            -v 150 150 \
             > test-results/monkey.log 2>&1
           MONKEY_EXIT=$?
           set -e
