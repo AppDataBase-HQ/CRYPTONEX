@@ -860,6 +860,32 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: Set unique APK versionCode
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$GITHUB_RUN_NUMBER" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          version_code = int(sys.argv[1])
+          candidates = [pathlib.Path("app/build.gradle"), pathlib.Path("app/build.gradle.kts")]
+          for path in candidates:
+              if not path.exists():
+                  continue
+              text = path.read_text(encoding="utf-8")
+              updated, count = re.subn(r"versionCode\s*[= ]\s*\d+", f"versionCode {version_code}", text, count=1)
+              if count != 1:
+                  raise SystemExit(f"versionCode declaration not found in {path}")
+              path.write_text(updated, encoding="utf-8")
+              print(f"Set {path} versionCode={version_code}")
+              break
+          else:
+              raise SystemExit("No app Gradle file found")
+          PY
+
       - name: Build debug APK
         working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
