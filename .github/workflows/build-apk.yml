@@ -629,12 +629,12 @@ jobs:
 
               private fun getCategoryVocabulary(style: UsernameStyle): Triple<List<String>, List<String>, List<String>> {
                   return when (style) {
-                      UsernameStyle.PERSONAL -> Triple(personalA, personalB, listOf("_", ".", ""))
-                      UsernameStyle.BUSINESS -> Triple(businessA, businessB, listOf(".", "_", "-"))
-                      UsernameStyle.SOCIAL -> Triple(socialA, socialB, listOf("_", ".", ""))
-                      UsernameStyle.MAIL -> Triple(mailA, mailB, listOf(".", "_", "-"))
-                      UsernameStyle.KIDS -> Triple(kidsA, kidsB, listOf("_", ""))
-                      UsernameStyle.ADULT -> Triple(adultA, adultB, listOf("_", ".", "-", ""))
+                      UsernameStyle.PERSONAL -> Triple(personalA, personalB, listOf(".", ""))
+                      UsernameStyle.BUSINESS -> Triple(businessA, businessB, listOf(".", ""))
+                      UsernameStyle.SOCIAL -> Triple(socialA, socialB, listOf(".", ""))
+                      UsernameStyle.MAIL -> Triple(mailA, mailB, listOf(".", ""))
+                      UsernameStyle.KIDS -> Triple(kidsA, kidsB, listOf(".", ""))
+                      UsernameStyle.ADULT -> Triple(adultA, adultB, listOf(".", ""))
                   }
               }
 
@@ -653,6 +653,7 @@ jobs:
                   val combinedVocabulary = poolA + poolB
 
                   val result = linkedSetOf<String>()
+                  val gmailCanonical = mutableSetOf<String>()
                   var attempts = 0
                   while (result.size < count && attempts < 1000) {
                       attempts++
@@ -681,7 +682,10 @@ jobs:
                               "$w1$sep$w3"
                           }
                       }
-                      if (candidate.length in 5..26) {
+                      val isGmailLocalPart = candidate.length in 6..30 &&
+                          candidate.matches(Regex("[a-z0-9]+(\\.[a-z0-9]+)*")) &&
+                          gmailCanonical.add(candidate.replace(".", ""))
+                      if (isGmailLocalPart) {
                           result += candidate
                       }
                   }
@@ -714,6 +718,73 @@ jobs:
 
           with open(app_path, "r", encoding="utf-8") as f:
               app_code = f.read()
+
+          if "import androidx.compose.foundation.clickable" not in app_code:
+              if "import androidx.compose.foundation.background" not in app_code:
+                  raise RuntimeError("Compose background import not found in UI source")
+              app_code = app_code.replace(
+                  "import androidx.compose.foundation.background",
+                  "import androidx.compose.foundation.background\nimport androidx.compose.foundation.clickable",
+                  1
+              )
+
+          app_code = app_code.replace(
+              'Button(openVault, Modifier.fillMaxWidth()) { Text("Открыть записи") }',
+              'Button(onClick = openVault, modifier = Modifier.fillMaxWidth()) { Text("Открыть записи") }',
+              1
+          )
+
+          if "var selectedPayload: VaultPayload?" not in app_code:
+              app_code = app_code.replace(
+                  "    val export = rememberLauncherForActivityResult",
+                  "    var selectedPayload: VaultPayload? by remember { mutableStateOf(null) }\n    val export = rememberLauncherForActivityResult",
+                  1
+              )
+
+          old_entries_block = '''            entries.forEach { entry -> Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF101C2E))) { Text("Зашифрованная запись • ${entry.id}", Modifier.padding(12.dp), color = NeonCyan) } }'''
+          new_entries_block = '''            entries.forEach { entry ->
+                Card(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clickable {
+                            selectedPayload = runCatching {
+                                val json = JSONObject(cipher.decrypt(entry.encryptedPayload))
+                                VaultPayload(
+                                    service = json.optString("service"),
+                                    username = json.optString("username"),
+                                    email = json.optString("email"),
+                                    password = json.optString("password"),
+                                    note = json.optString("note")
+                                )
+                            }.getOrNull()
+                        },
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF101C2E))
+                ) {
+                    Text("Зашифрованная запись • ${entry.id}", Modifier.padding(12.dp), color = NeonCyan)
+                }
+            }
+            selectedPayload?.let { payload ->
+                AlertDialog(
+                    onDismissRequest = { selectedPayload = null },
+                    title = { Text("Зашифрованная запись") },
+                    text = {
+                        Column {
+                            Text("Сервис: ${payload.service}")
+                            Text("Логин: ${payload.username}")
+                            Text("Email: ${payload.email}")
+                            Text("Пароль: ${payload.password}")
+                            if (payload.note.isNotBlank()) Text("Заметка: ${payload.note}")
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { selectedPayload = null }) { Text("Закрыть") }
+                    }
+                )
+            }'''
+          if old_entries_block not in app_code:
+              raise RuntimeError("Encrypted-record card block not found in UI source")
+          app_code = app_code.replace(old_entries_block, new_entries_block, 1)
 
           if "import androidx.compose.foundation.horizontalScroll" not in app_code:
               if "import androidx.compose.foundation.rememberScrollState" not in app_code:
