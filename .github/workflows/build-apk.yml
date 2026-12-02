@@ -52,13 +52,14 @@ jobs:
 
           echo "Source archive extracted successfully"
 
-      - name: Ensure dependencies, AppCompat theme and enhance Username Generator
+      - name: Fix startup crash, restore vector icon, and enhance Username Generator
         shell: bash
         run: |
           set -e
           python3 - << 'PYEOF'
           import os, re, glob, textwrap
 
+          # 1. Ensure required dependencies in app/build.gradle(.kts)
           for gradle_file in ("project/app/build.gradle.kts", "project/app/build.gradle"):
               if not os.path.exists(gradle_file):
                   continue
@@ -100,34 +101,149 @@ jobs:
                       f.write(updated)
                   print(f"Updated {gradle_file} with:", deps_to_add)
 
-          # Fix AppCompat theme requirement for AppCompatActivity
+          # 2. Restore crisp vector launcher icon (shield + lock) and clean old bitmaps
+          for p in glob.glob("project/app/src/main/res/mipmap-*/ic_launcher*.png"):
+              os.remove(p)
+
+          os.makedirs("project/app/src/main/res/drawable", exist_ok=True)
+          with open("project/app/src/main/res/drawable/ic_cryptonex_fg.xml", "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent('''\
+              <vector xmlns:android="http://schemas.android.com/apk/res/android"
+                  xmlns:aapt="http://schemas.android.com/aapt"
+                  android:width="108dp"
+                  android:height="108dp"
+                  android:viewportWidth="108"
+                  android:viewportHeight="108">
+                  <path
+                      android:pathData="M54,22 C68,26 78,28 78,28 L78,51 C78,69 66,81 54,87 C42,81 30,69 30,51 L30,28 C30,28 40,26 54,22 Z"
+                      android:strokeWidth="2.4"
+                      android:strokeLineJoin="round">
+                      <aapt:attr name="android:fillColor">
+                          <gradient
+                              android:startX="30"
+                              android:startY="22"
+                              android:endX="78"
+                              android:endY="87"
+                              android:type="linear">
+                              <item android:offset="0" android:color="#10253A" />
+                              <item android:offset="1" android:color="#08121E" />
+                          </gradient>
+                      </aapt:attr>
+                      <aapt:attr name="android:strokeColor">
+                          <gradient
+                              android:startX="30"
+                              android:startY="22"
+                              android:endX="78"
+                              android:endY="87"
+                              android:type="linear">
+                              <item android:offset="0" android:color="#27D9FF" />
+                              <item android:offset="1" android:color="#1778D6" />
+                          </gradient>
+                      </aapt:attr>
+                  </path>
+                  <path
+                      android:pathData="M54,26.5 C65,29.8 73.5,31.5 73.5,31.5 L73.5,51 C73.5,66.2 63.5,76.8 54,82 C44.5,76.8 34.5,66.2 34.5,51 L34.5,31.5 C34.5,31.5 43,29.8 54,26.5 Z"
+                      android:fillColor="#00000000"
+                      android:strokeColor="#2A27D9FF"
+                      android:strokeWidth="1" />
+                  <path
+                      android:pathData="M45.5,47 L45.5,41.5 C45.5,36.8 49.3,33 54,33 C58.7,33 62.5,36.8 62.5,41.5 L62.5,47"
+                      android:fillColor="#00000000"
+                      android:strokeWidth="3.6"
+                      android:strokeLineCap="round">
+                      <aapt:attr name="android:strokeColor">
+                          <gradient
+                              android:startX="45.5"
+                              android:startY="33"
+                              android:endX="62.5"
+                              android:endY="47"
+                              android:type="linear">
+                              <item android:offset="0" android:color="#6BF0FF" />
+                              <item android:offset="1" android:color="#1FB8FF" />
+                          </gradient>
+                      </aapt:attr>
+                  </path>
+                  <path
+                      android:pathData="M43,47 L65,47 C66.7,47 68,48.3 68,50 L68,64 C68,65.7 66.7,67 65,67 L43,67 C41.3,67 40,65.7 40,64 L40,50 C40,48.3 41.3,47 43,47 Z">
+                      <aapt:attr name="android:fillColor">
+                          <gradient
+                              android:startX="40"
+                              android:startY="47"
+                              android:endX="68"
+                              android:endY="67"
+                              android:type="linear">
+                              <item android:offset="0" android:color="#2EE0FF" />
+                              <item android:offset="1" android:color="#1778D6" />
+                          </gradient>
+                      </aapt:attr>
+                  </path>
+                  <path
+                      android:pathData="M54,53.8 m-2.3,0 a2.3,2.3 0 1,1 4.6,0 a2.3,2.3 0 1,1 -4.6,0"
+                      android:fillColor="#08121E" />
+                  <path
+                      android:pathData="M52.6,55.5 L55.4,55.5 L55.9,61.5 L52.1,61.5 Z"
+                      android:fillColor="#08121E" />
+              </vector>
+              '''))
+
+          os.makedirs("project/app/src/main/res/values", exist_ok=True)
+          with open("project/app/src/main/res/values/cryptonex_theme_fix.xml", "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent('''\
+              <?xml version="1.0" encoding="utf-8"?>
+              <resources>
+                  <color name="ic_launcher_background">#08121E</color>
+                  <style name="Theme.Cryptonex" parent="Theme.AppCompat.DayNight.NoActionBar">
+                      <item name="android:statusBarColor">#050A14</item>
+                      <item name="android:navigationBarColor">#050A14</item>
+                  </style>
+              </resources>
+              '''))
+
+          os.makedirs("project/app/src/main/res/mipmap-anydpi-v26", exist_ok=True)
+          adaptive_xml = textwrap.dedent('''\
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_cryptonex_fg" />
+          </adaptive-icon>
+          ''')
+          for fn in ("ic_launcher.xml", "ic_launcher_round.xml"):
+              with open(f"project/app/src/main/res/mipmap-anydpi-v26/{fn}", "w", encoding="utf-8") as f:
+                  f.write(adaptive_xml)
+
+          # Force every theme in res/values*/*.xml to inherit from Theme.AppCompat
           for theme_xml in glob.glob("project/app/src/main/res/values*/*.xml"):
+              if theme_xml.endswith("cryptonex_theme_fix.xml"):
+                  continue
               with open(theme_xml, "r", encoding="utf-8", errors="ignore") as f:
                   xml_txt = f.read()
               new_xml = re.sub(
-                  r'parent="android:Theme\.Material[^"]*"',
+                  r'parent="[^"]*(?:Theme\.Material|Theme\.DeviceDefault|android:Theme)[^"]*"',
                   'parent="Theme.AppCompat.DayNight.NoActionBar"',
                   xml_txt
               )
               if new_xml != xml_txt:
                   with open(theme_xml, "w", encoding="utf-8") as f:
                       f.write(new_xml)
-                  print(f"Updated parent theme to Theme.AppCompat in {theme_xml}")
+                  print(f"Patched parent theme in {theme_xml}")
 
+          # Force AndroidManifest.xml application & activity themes to @style/Theme.Cryptonex
           manifest_path = "project/app/src/main/AndroidManifest.xml"
           if os.path.exists(manifest_path):
               with open(manifest_path, "r", encoding="utf-8") as f:
                   m_txt = f.read()
               new_m = re.sub(
-                  r'android:theme="@android:style/Theme\.Material[^"]*"',
-                  'android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"',
+                  r'android:theme="[^"]*"',
+                  'android:theme="@style/Theme.Cryptonex"',
                   m_txt
               )
-              if new_m != m_txt:
-                  with open(manifest_path, "w", encoding="utf-8") as f:
-                      f.write(new_m)
-                  print("Updated AndroidManifest.xml theme to Theme.AppCompat")
+              if 'android:theme=' not in new_m:
+                  new_m = new_m.replace('<application', '<application android:theme="@style/Theme.Cryptonex"', 1)
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  f.write(new_m)
+              print("Forced @style/Theme.Cryptonex in AndroidManifest.xml")
 
+          # 3. Fix MainActivity.kt (add setContent import + keep clean AppCompatActivity)
           for main_kt in glob.glob("project/app/src/main/**/MainActivity.kt", recursive=True):
               with open(main_kt, "r", encoding="utf-8") as f:
                   kt = f.read()
@@ -137,10 +253,12 @@ jobs:
                       if line.startswith("package "):
                           lines.insert(i + 1, "\nimport androidx.activity.compose.setContent")
                           break
-                  with open(main_kt, "w", encoding="utf-8") as f:
-                      f.write("\n".join(lines) + "\n")
-                  print(f"Added setContent import to {main_kt}")
+                  kt = "\n".join(lines) + "\n"
+              with open(main_kt, "w", encoding="utf-8") as f:
+                  f.write(kt)
+              print(f"Verified {main_kt}")
 
+          # 4. Update Generators.kt & CryptonexApp.kt with 6 account categories and 1000+ words per category
           def find_kt_file(name):
               matches = glob.glob(f"project/app/src/main/**/{name}", recursive=True)
               return matches[0] if matches else None
@@ -341,7 +459,7 @@ jobs:
                       "x", "99", "zero", "one", "core", "node", "hex", "byte", "code", "lock",
                       "key", "vault", "shield", "guard", "ops", "unit", "sector", "prime", "edge",
                       "pulse", "drift", "mode", "lab", "grid", "net", "link", "flux", "shift",
-                      "Protocol", "system", "daemon", "kernel", "root", "admin", "sudo", "bash", "shell",
+                      "protocol", "system", "daemon", "kernel", "root", "admin", "sudo", "bash", "shell",
                       "term", "console", "port", "socket", "packet", "frame", "bit", "nibble", "word",
                       "dword", "qword", "float", "double", "int", "char", "bool", "null", "void",
                       "ptr", "ref", "addr", "mem", "ram", "rom", "cpu", "gpu", "tpu", "npu",
@@ -349,7 +467,7 @@ jobs:
                       "crash", "dump", "trace", "debug", "hack", "crack", "exploit", "payload", "virus",
                       "worm", "trojan", "malware", "spyware", "rootkit", "botnet", "ddos", "mitm",
                       "proxy", "vpn", "tor", "onion", "darkweb", "deepweb", "anon", "mask", "cloak"
-                  ).map { it.lowercase() }
+                  )
 
                   private fun filter(chars: String, excludeAmbiguous: Boolean): String {
                       return if (!excludeAmbiguous) chars else chars.filterNot { it in AMBIGUOUS }
