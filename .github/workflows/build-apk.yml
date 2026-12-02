@@ -90,7 +90,7 @@ jobs:
           echo "Detected project root: $PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Patch dependencies, themes, launcher icon, and Username Generator
+      - name: Patch dependencies, themes, launcher icon, Username Generator, and Vault UI
         shell: bash
         run: |
           set -euo pipefail
@@ -102,6 +102,66 @@ jobs:
           app_dir = os.path.join(project_dir, "app")
           src_main = os.path.join(app_dir, "src", "main")
           res_dir = os.path.join(src_main, "res")
+
+          def find_block_close(code, start_idx):
+              open_idx = code.find("{", start_idx)
+              if open_idx == -1:
+                  raise RuntimeError("Opening brace not found")
+              depth = 0
+              in_str = False
+              in_char = False
+              in_line_comment = False
+              in_block_comment = False
+              escape = False
+              i = open_idx
+              n = len(code)
+              while i < n:
+                  ch = code[i]
+                  nxt = code[i + 1] if i + 1 < n else ""
+                  if in_line_comment:
+                      if ch == "\n":
+                          in_line_comment = False
+                  elif in_block_comment:
+                      if ch == "*" and nxt == "/":
+                          in_block_comment = False
+                          i += 1
+                  elif escape:
+                      escape = False
+                  elif ch == "\\" and (in_str or in_char):
+                      escape = True
+                  elif not in_str and not in_char and ch == "/" and nxt == "/":
+                      in_line_comment = True
+                      i += 1
+                  elif not in_str and not in_char and ch == "/" and nxt == "*":
+                      in_block_comment = True
+                      i += 1
+                  elif ch == '"' and not in_char:
+                      in_str = not in_str
+                  elif ch == "'" and not in_str:
+                      in_char = not in_char
+                  elif not in_str and not in_char:
+                      if ch == "{":
+                          depth += 1
+                      elif ch == "}":
+                          depth -= 1
+                          if depth == 0:
+                              return i
+                  i += 1
+              raise RuntimeError("Matching closing brace not found")
+
+          def ensure_imports(kt_code, imports_list):
+              lines = kt_code.splitlines()
+              pkg_idx = next((i for i, l in enumerate(lines) if l.startswith("package ")), None)
+              if pkg_idx is None:
+                  raise RuntimeError("Package declaration not found while adding imports")
+              to_insert = [f"import {imp}" for imp in imports_list if f"import {imp}" not in kt_code]
+              if not to_insert:
+                  return kt_code
+              insert_at = pkg_idx + 1
+              while insert_at < len(lines) and (lines[insert_at].strip() == "" or lines[insert_at].startswith("import ")):
+                  insert_at += 1
+              lines[insert_at:insert_at] = to_insert
+              return "\n".join(lines) + "\n"
 
           # 1. Ensure required dependencies in app/build.gradle(.kts)
           gradle_found = False
@@ -315,26 +375,156 @@ jobs:
               kt = f.read()
 
           if "setContent" in kt and "import androidx.activity.compose.setContent" not in kt:
-              lines = kt.splitlines()
-              package_index = next(
-                  (i for i, line in enumerate(lines) if line.startswith("package ")),
-                  None
-              )
-              if package_index is None:
-                  raise RuntimeError(f"Package declaration not found in {main_kt}")
-              lines.insert(package_index + 1, "")
-              lines.insert(package_index + 2, "import androidx.activity.compose.setContent")
-              kt = "\n".join(lines) + "\n"
+              kt = ensure_imports(kt, ["androidx.activity.compose.setContent"])
               with open(main_kt, "w", encoding="utf-8") as f:
                   f.write(kt)
           print(f"Verified {main_kt}")
 
-          # 6. Update UsernameStyle, Generators.kt & CryptonexApp.kt
-          #    (6 categories with themed word pools and 10,000+ combinations per category)
+          # 6. Discover Room @Entity, @Dao, @Database & cipher encrypt method for full Vault CRUD
+          all_kt_files = sorted(glob.glob(os.path.join(src_main, "**", "*.kt"), recursive=True))
+          entity_info = None
+          dao_info = None
+          db_info = None
+          db_name = "cryptonex.db"
+          encrypt_method = "encrypt"
+
+          for kf in all_kt_files:
+              txt = open(kf, "r", encoding="utf-8").read()
+              pkg_m = re.search(r'^package\s+([\w.]+)', txt, re.MULTILINE)
+              pkg = pkg_m.group(1) if pkg_m else ""
+
+              db_name_m = re.search(r'databaseBuilder\s*\([\s\S]*?,\s*"([^"]+)"\s*\)', txt)
+              if db_name_m:
+                  db_name = db_name_m.group(1)
+
+              if re.search(r'fun\s+decrypt\s*\(', txt):
+                  enc_m = re.search(r'fun\s+(encrypt\w*)\s*\(', txt)
+                  if enc_m:
+                      encrypt_method = enc_m.group(1)
+                      print(f"Detected cipher encrypt method: {encrypt_method} in {kf}")
+
+              if "@Entity" in txt and "encryptedPayload" in txt:
+                  ent_m = re.search(r'@Entity(?:\s*\([^)]*\))?[\s\S]*?(data\s+)?class\s+(\w+)\s*\(([\s\S]*?)\)', txt)
+                  if ent_m:
+                      ann_part = txt[ent_m.start():ent_m.start() + 200]
+                      tbl_m = re.search(r'tableName\s*=\s*"([^"]+)"', ann_part)
+                      body_part = ent_m.group(3)
+                      id_m = re.search(r'\b(?:val|var)\s+id\s*:\s*(\w+)', body_part)
+                      id_col_m = re.search(r'@ColumnInfo\s*\([^)]*name\s*=\s*"([^"]+)"[^)]*\)\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:val|var)\s+id\b', body_part)
+                      pay_col_m = re.search(r'@ColumnInfo\s*\([^)]*name\s*=\s*"([^"]+)"[^)]*\)\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:val|var)\s+encryptedPayload\b', body_part)
+                      entity_info = {
+                          "file": kf,
+                          "pkg": pkg,
+                          "is_data": bool(ent_m.group(1)),
+                          "class_name": ent_m.group(2),
+                          "table_name": tbl_m.group(1) if tbl_m else ent_m.group(2),
+                          "id_type": id_m.group(1) if id_m else "Long",
+                          "id_col": id_col_m.group(1) if id_col_m else "id",
+                          "payload_col": pay_col_m.group(1) if pay_col_m else "encryptedPayload",
+                      }
+                      print("Detected @Entity:", entity_info)
+
+              if "@Dao" in txt:
+                  dao_m = re.search(r'@Dao[\s\S]*?interface\s+(\w+)', txt)
+                  if dao_m:
+                      dao_info = {
+                          "file": kf,
+                          "pkg": pkg,
+                          "class_name": dao_m.group(1),
+                      }
+                      print("Detected @Dao:", dao_info)
+
+              if "@Database" in txt:
+                  db_m = re.search(r'@Database[\s\S]*?abstract\s+class\s+(\w+)', txt)
+                  dao_fn_m = re.search(r'abstract\s+fun\s+(\w+)\s*\(\s*\)\s*:\s*(\w+)', txt)
+                  if db_m and dao_fn_m:
+                      db_info = {
+                          "file": kf,
+                          "pkg": pkg,
+                          "class_name": db_m.group(1),
+                          "dao_method": dao_fn_m.group(1),
+                          "dao_return_type": dao_fn_m.group(2),
+                      }
+                      print("Detected @Database:", db_info)
+
+          if not entity_info or not dao_info:
+              raise RuntimeError(f"Could not locate Room @Entity/@Dao (entity={entity_info}, dao={dao_info})")
+
+          # Inject deleteById & updatePayloadById into @Dao interface
+          with open(dao_info["file"], "r", encoding="utf-8") as f:
+              dao_txt = f.read()
+
+          iface_match = re.search(rf'interface\s+{re.escape(dao_info["class_name"])}\b', dao_txt)
+          if not iface_match:
+              raise RuntimeError(f"DAO interface {dao_info['class_name']} not found in {dao_info['file']}")
+
+          dao_additions = []
+          if "fun deleteById(" not in dao_txt:
+              dao_additions.append(
+                  f'    @androidx.room.Query("DELETE FROM {entity_info["table_name"]} WHERE {entity_info["id_col"]} = :id")\n'
+                  f'    suspend fun deleteById(id: {entity_info["id_type"]})'
+              )
+          if "fun updatePayloadById(" not in dao_txt:
+              dao_additions.append(
+                  f'    @androidx.room.Query("UPDATE {entity_info["table_name"]} SET {entity_info["payload_col"]} = :payload WHERE {entity_info["id_col"]} = :id")\n'
+                  f'    suspend fun updatePayloadById(id: {entity_info["id_type"]}, payload: String)'
+              )
+          if dao_additions:
+              close_idx = find_block_close(dao_txt, iface_match.start())
+              dao_txt = dao_txt[:close_idx] + "\n" + "\n\n".join(dao_additions) + "\n" + dao_txt[close_idx:]
+              with open(dao_info["file"], "w", encoding="utf-8") as f:
+                  f.write(dao_txt)
+              print(f"Injected deleteById & updatePayloadById into {dao_info['file']}")
+
+          # Also expose a safe top-level DAO accessor in @Database file so UI can always reach Room safely
+          if not db_info:
+              raise RuntimeError("Could not locate Room @Database class")
+
+          with open(db_info["file"], "r", encoding="utf-8") as f:
+              db_txt = f.read()
+
+          if "fun getCryptonexVaultDao(" not in db_txt:
+              singleton_m = re.search(r'fun\s+(get\w*)\s*\(\s*\w+\s*:\s*Context\s*\)\s*:\s*' + re.escape(db_info["class_name"]), db_txt)
+              if singleton_m:
+                  helper_fn = textwrap.dedent(f'''
+
+                  internal fun getCryptonexVaultDao(context: android.content.Context): {dao_info["class_name"]} {{
+                      return {db_info["class_name"]}.{singleton_m.group(1)}(context.applicationContext).{db_info["dao_method"]}()
+                  }}
+                  ''')
+              else:
+                  helper_fn = textwrap.dedent(f'''
+
+                  @Volatile
+                  private var cryptonexVaultDbInstance: {db_info["class_name"]}? = null
+
+                  internal fun getCryptonexVaultDao(context: android.content.Context): {dao_info["class_name"]} {{
+                      val db = cryptonexVaultDbInstance ?: synchronized({db_info["class_name"]}::class.java) {{
+                          cryptonexVaultDbInstance ?: androidx.room.Room.databaseBuilder(
+                              context.applicationContext,
+                              {db_info["class_name"]}::class.java,
+                              "{db_name}"
+                          ).build().also {{ cryptonexVaultDbInstance = it }}
+                      }}
+                      return db.{db_info["dao_method"]}()
+                  }}
+                  ''')
+              db_txt = db_txt.rstrip() + "\n" + helper_fn
+              with open(db_info["file"], "w", encoding="utf-8") as f:
+                  f.write(db_txt)
+              print(f"Added getCryptonexVaultDao helper to {db_info['file']} (db_name={db_name})")
+
+          dao_accessor_fqn = (
+              f'{db_info["pkg"]}.getCryptonexVaultDao(vaultContext)'
+              if db_info["pkg"] else
+              'getCryptonexVaultDao(vaultContext)'
+          )
+
+          # 7. Update UsernameStyle & Generators.kt
           gen_path = find_single_kt("Generators.kt")
           cryptonex_app_matches = sorted(glob.glob(os.path.join(src_main, "**", "CryptonexApp.kt"), recursive=True))
           app_path = cryptonex_app_matches[0] if len(cryptonex_app_matches) == 1 else main_kt
-          print(f"Using UI source for username patch: {app_path}")
+          print(f"Using UI source for username & vault patch: {app_path}")
 
           with open(gen_path, "r", encoding="utf-8") as f:
               gen_code = f.read()
@@ -353,7 +543,6 @@ jobs:
           }
           ''').strip()
 
-          # Detect where enum class UsernameStyle currently lives so we neither delete nor duplicate it
           gen_abs = os.path.abspath(gen_path)
           enum_in_other_files = []
           enum_was_in_generators = False
@@ -706,7 +895,6 @@ jobs:
                   f.write(enum_block + "\n\n")
               f.write(body_without_import + "\n")
 
-          # Sanity-check: ensure enum class UsernameStyle is declared in exactly ONE Kotlin file
           final_enum_files = [
               kt_file
               for kt_file in sorted(glob.glob(os.path.join(src_main, "**", "*.kt"), recursive=True))
@@ -716,17 +904,36 @@ jobs:
               raise RuntimeError(f"Expected exactly 1 UsernameStyle enum declaration, found {len(final_enum_files)}: {final_enum_files}")
           print("Verified single UsernameStyle declaration in:", final_enum_files[0])
 
+          # 8. Patch Vault UI (named entries, rename, copy login/email/password, delete with confirmation) & Username chips
           with open(app_path, "r", encoding="utf-8") as f:
               app_code = f.read()
 
-          if "import androidx.compose.foundation.clickable" not in app_code:
-              if "import androidx.compose.foundation.background" not in app_code:
-                  raise RuntimeError("Compose background import not found in UI source")
-              app_code = app_code.replace(
-                  "import androidx.compose.foundation.background",
-                  "import androidx.compose.foundation.background\nimport androidx.compose.foundation.clickable",
-                  1
-              )
+          app_code = ensure_imports(app_code, [
+              "androidx.compose.foundation.clickable",
+              "androidx.compose.foundation.horizontalScroll",
+              "androidx.compose.foundation.verticalScroll",
+              "androidx.compose.foundation.layout.Arrangement",
+              "androidx.compose.foundation.layout.Box",
+              "androidx.compose.foundation.layout.Column",
+              "androidx.compose.foundation.layout.Row",
+              "androidx.compose.foundation.layout.fillMaxWidth",
+              "androidx.compose.foundation.layout.height",
+              "androidx.compose.foundation.layout.padding",
+              "androidx.compose.material3.AlertDialog",
+              "androidx.compose.material3.Button",
+              "androidx.compose.material3.MaterialTheme",
+              "androidx.compose.material3.OutlinedButton",
+              "androidx.compose.material3.OutlinedTextField",
+              "androidx.compose.material3.Text",
+              "androidx.compose.material3.TextButton",
+              "androidx.compose.runtime.rememberCoroutineScope",
+              "androidx.compose.ui.Alignment",
+              "androidx.compose.ui.platform.LocalContext",
+              "androidx.compose.ui.text.font.FontWeight",
+              "kotlinx.coroutines.Dispatchers",
+              "kotlinx.coroutines.launch",
+              "kotlinx.coroutines.withContext",
+          ])
 
           app_code = app_code.replace(
               'Button(openVault, Modifier.fillMaxWidth()) { Text("Открыть записи") }',
@@ -734,66 +941,393 @@ jobs:
               1
           )
 
-          if "var selectedPayload: VaultPayload?" not in app_code:
-              app_code = app_code.replace(
-                  "    val export = rememberLauncherForActivityResult",
-                  "    var selectedPayload: VaultPayload? by remember { mutableStateOf(null) }\n    val export = rememberLauncherForActivityResult",
-                  1
-              )
+          # Make service name field label unmistakable so every saved password gets a clear name
+          app_code = app_code.replace('Text("Сервис")', 'Text("Имя записи (например: Gmail, Банк)")')
+          app_code = app_code.replace('Text("Service")', 'Text("Имя записи (например: Gmail, Банк)")')
+
+          id_type = entity_info["id_type"]
+          export_anchor = "    val export = rememberLauncherForActivityResult"
+          if export_anchor not in app_code:
+              raise RuntimeError("Anchor 'val export = rememberLauncherForActivityResult' not found in UI source")
+
+          vault_state_block = textwrap.dedent(f'''\
+              val vaultContext = LocalContext.current
+              val vaultScope = rememberCoroutineScope()
+              var selectedEntryId by remember {{ mutableStateOf<{id_type}?>(null) }}
+              var selectedPayload by remember {{ mutableStateOf<VaultPayload?>(null) }}
+              var pendingDeleteId by remember {{ mutableStateOf<{id_type}?>(null) }}
+              var pendingDeleteTitle by remember {{ mutableStateOf("") }}
+              var isRenamingEntry by remember {{ mutableStateOf(false) }}
+              var renameDraft by remember {{ mutableStateOf("") }}
+              var showPasswordInDialog by remember {{ mutableStateOf(true) }}
+              var deletedEntryIds by remember {{ mutableStateOf(setOf<{id_type}>()) }}
+              var updatedPayloads by remember {{ mutableStateOf(mapOf<{id_type}, String>()) }}
+          ''')
+
+          app_code = app_code.replace(
+              export_anchor,
+              vault_state_block + export_anchor,
+              1
+          )
+
+          # Detect if `entries` is a mutable `var` in the same file so we also keep in-memory list synced
+          entries_is_var = bool(re.search(r'\bvar\s+entries\b', app_code))
+          entries_delete_mem = (
+              "entries = entries.filterNot { it.id == targetId }"
+              if entries_is_var else
+              "// entries updates reactively via Room/deletedEntryIds"
+          )
+          entries_update_mem = (
+              "entries = entries.map { if (it.id == activeEntryId) it.copy(encryptedPayload = reEncrypted) else it }"
+              if (entries_is_var and entity_info["is_data"]) else
+              "// entries updates reactively via Room/updatedPayloads"
+          )
 
           old_entries_block = '''            entries.forEach { entry -> Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF101C2E))) { Text("Зашифрованная запись • ${entry.id}", Modifier.padding(12.dp), color = NeonCyan) } }'''
-          new_entries_block = '''            entries.forEach { entry ->
+          if old_entries_block not in app_code:
+              raise RuntimeError("Encrypted-record card block not found in UI source")
+
+          new_entries_block = textwrap.dedent(f'''\
+            val visibleEntries = entries.filterNot {{ it.id in deletedEntryIds }}
+            if (visibleEntries.isEmpty()) {{
+                Text(
+                    "Нет сохранённых записей",
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = Color(0xFF94A3B8)
+                )
+            }}
+            visibleEntries.forEach {{ entry ->
+                val effectiveEncrypted = updatedPayloads[entry.id] ?: entry.encryptedPayload
+                val decrypted = remember(entry.id, effectiveEncrypted) {{
+                    runCatching {{
+                        val json = JSONObject(cipher.decrypt(effectiveEncrypted))
+                        VaultPayload(
+                            service = json.optString("service"),
+                            username = json.optString("username"),
+                            email = json.optString("email"),
+                            password = json.optString("password"),
+                            note = json.optString("note")
+                        )
+                    }}.getOrNull()
+                }}
+                val entryTitle = decrypted?.service?.trim().orEmpty().ifBlank {{
+                    decrypted?.username?.trim().orEmpty().ifBlank {{
+                        decrypted?.email?.trim().orEmpty().ifBlank {{ "Без имени" }}
+                    }}
+                }}
+                val entrySubtitle = listOfNotNull(
+                    decrypted?.username?.trim()?.takeIf {{ it.isNotEmpty() && it != entryTitle }},
+                    decrypted?.email?.trim()?.takeIf {{ it.isNotEmpty() && it != entryTitle }}
+                ).joinToString(" • ")
+
                 Card(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clickable {
-                            selectedPayload = runCatching {
-                                val json = JSONObject(cipher.decrypt(entry.encryptedPayload))
-                                VaultPayload(
-                                    service = json.optString("service"),
-                                    username = json.optString("username"),
-                                    email = json.optString("email"),
-                                    password = json.optString("password"),
-                                    note = json.optString("note")
-                                )
-                            }.getOrNull()
-                        },
+                        .padding(horizontal = 16.dp, vertical = 5.dp)
+                        .clickable {{
+                            if (decrypted != null) {{
+                                selectedEntryId = entry.id
+                                selectedPayload = decrypted
+                                isRenamingEntry = false
+                                renameDraft = decrypted.service
+                                showPasswordInDialog = true
+                            }} else {{
+                                android.widget.Toast.makeText(
+                                    vaultContext,
+                                    "Не удалось расшифровать запись",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }}
+                        }},
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF101C2E))
-                ) {
-                    Text("Зашифрованная запись • ${entry.id}", Modifier.padding(12.dp), color = NeonCyan)
-                }
-            }
-            selectedPayload?.let { payload ->
-                AlertDialog(
-                    onDismissRequest = { selectedPayload = null },
-                    title = { Text("Зашифрованная запись") },
-                    text = {
-                        Column {
-                            Text("Сервис: ${payload.service}")
-                            Text("Логин: ${payload.username}")
-                            Text("Email: ${payload.email}")
-                            Text("Пароль: ${payload.password}")
-                            if (payload.note.isNotBlank()) Text("Заметка: ${payload.note}")
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { selectedPayload = null }) { Text("Закрыть") }
-                    }
-                )
-            }'''
-          if old_entries_block not in app_code:
-              raise RuntimeError("Encrypted-record card block not found in UI source")
-          app_code = app_code.replace(old_entries_block, new_entries_block, 1)
+                ) {{
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {{
+                        Column(modifier = Modifier.weight(1f)) {{
+                            Text(
+                                text = entryTitle,
+                                color = NeonCyan,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                            if (entrySubtitle.isNotEmpty()) {{
+                                Text(
+                                    text = entrySubtitle,
+                                    color = Color(0xFF94A3B8),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1
+                                )
+                            }} else {{
+                                Text(
+                                    text = "Нажмите для просмотра и копирования",
+                                    color = Color(0xFF64748B),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1
+                                )
+                            }}
+                        }}
+                        val quickPwd = decrypted?.password?.takeIf {{ it.isNotBlank() }}
+                        if (quickPwd != null) {{
+                            TextButton(
+                                onClick = {{
+                                    val cm = vaultContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    val clip = android.content.ClipData.newPlainText("Пароль", quickPwd)
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {{
+                                        clip.description.extras = android.os.PersistableBundle().apply {{
+                                            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                        }}
+                                    }}
+                                    cm.setPrimaryClip(clip)
+                                    android.widget.Toast.makeText(vaultContext, "Пароль скопирован", android.widget.Toast.LENGTH_SHORT).show()
+                                }}
+                            ) {{
+                                Text("Копир.", color = NeonCyan, fontWeight = FontWeight.SemiBold)
+                            }}
+                        }}
+                        TextButton(
+                            onClick = {{
+                                pendingDeleteId = entry.id
+                                pendingDeleteTitle = entryTitle
+                            }}
+                        ) {{
+                            Text("Удалить", color = Color(0xFFFF6B6B), fontWeight = FontWeight.SemiBold)
+                        }}
+                    }}
+                }}
+            }}
 
-          if "import androidx.compose.foundation.horizontalScroll" not in app_code:
-              if "import androidx.compose.foundation.rememberScrollState" not in app_code:
-                  raise RuntimeError("rememberScrollState import not found in CryptonexApp.kt")
-              app_code = app_code.replace(
-                  "import androidx.compose.foundation.rememberScrollState",
-                  "import androidx.compose.foundation.horizontalScroll\nimport androidx.compose.foundation.rememberScrollState",
-                  1
-              )
+            val activeEntryId = selectedEntryId
+            val activePayload = selectedPayload
+            if (activeEntryId != null && activePayload != null) {{
+                val activeTitle = activePayload.service.trim().ifBlank {{
+                    activePayload.username.trim().ifBlank {{
+                        activePayload.email.trim().ifBlank {{ "Без имени" }}
+                    }}
+                }}
+                AlertDialog(
+                    onDismissRequest = {{
+                        selectedEntryId = null
+                        selectedPayload = null
+                        isRenamingEntry = false
+                    }},
+                    title = {{
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {{
+                            Text(
+                                text = activeTitle,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {{
+                                    renameDraft = activePayload.service
+                                    isRenamingEntry = !isRenamingEntry
+                                }}
+                            ) {{
+                                Text(if (isRenamingEntry) "Отмена" else "Имя", color = NeonCyan)
+                            }}
+                        }}
+                    }},
+                    text = {{
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {{
+                            if (isRenamingEntry) {{
+                                OutlinedTextField(
+                                    value = renameDraft,
+                                    onValueChange = {{ renameDraft = it }},
+                                    label = {{ Text("Имя записи (например: Gmail, Банк)") }},
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    onClick = {{
+                                        val cleanName = renameDraft.trim()
+                                        if (cleanName.isBlank()) {{
+                                            android.widget.Toast.makeText(vaultContext, "Введите имя записи", android.widget.Toast.LENGTH_SHORT).show()
+                                        }} else {{
+                                            val updatedPayload = VaultPayload(
+                                                service = cleanName,
+                                                username = activePayload.username,
+                                                email = activePayload.email,
+                                                password = activePayload.password,
+                                                note = activePayload.note
+                                            )
+                                            val updatedJson = JSONObject()
+                                                .put("service", updatedPayload.service)
+                                                .put("username", updatedPayload.username)
+                                                .put("email", updatedPayload.email)
+                                                .put("password", updatedPayload.password)
+                                                .put("note", updatedPayload.note)
+                                            vaultScope.launch(Dispatchers.IO) {{
+                                                val reEncrypted = runCatching {{ cipher.{encrypt_method}(updatedJson.toString()) }}.getOrNull()
+                                                if (reEncrypted != null) {{
+                                                    runCatching {{ {dao_accessor_fqn}.updatePayloadById(activeEntryId, reEncrypted) }}
+                                                    withContext(Dispatchers.Main) {{
+                                                        updatedPayloads = updatedPayloads + (activeEntryId to reEncrypted)
+                                                        {entries_update_mem}
+                                                        selectedPayload = updatedPayload
+                                                        isRenamingEntry = false
+                                                        android.widget.Toast.makeText(vaultContext, "Имя сохранено", android.widget.Toast.LENGTH_SHORT).show()
+                                                    }}
+                                                }}
+                                            }}
+                                        }}
+                                    }},
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {{
+                                    Text("Сохранить имя")
+                                }}
+                            }}
+
+                            if (activePayload.username.isNotBlank()) {{
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1E293B)))
+                                Text("Логин", style = MaterialTheme.typography.labelSmall, color = Color(0xFF94A3B8))
+                                Text(activePayload.username, fontWeight = FontWeight.Medium)
+                                OutlinedButton(
+                                    onClick = {{
+                                        val cm = vaultContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Логин", activePayload.username))
+                                        android.widget.Toast.makeText(vaultContext, "Логин скопирован", android.widget.Toast.LENGTH_SHORT).show()
+                                    }},
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {{
+                                    Text("Скопировать логин")
+                                }}
+                            }}
+
+                            if (activePayload.email.isNotBlank()) {{
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1E293B)))
+                                Text("Email", style = MaterialTheme.typography.labelSmall, color = Color(0xFF94A3B8))
+                                Text(activePayload.email, fontWeight = FontWeight.Medium)
+                                OutlinedButton(
+                                    onClick = {{
+                                        val cm = vaultContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Email", activePayload.email))
+                                        android.widget.Toast.makeText(vaultContext, "Email скопирован", android.widget.Toast.LENGTH_SHORT).show()
+                                    }},
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {{
+                                    Text("Скопировать Email")
+                                }}
+                            }}
+
+                            if (activePayload.password.isNotBlank()) {{
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1E293B)))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {{
+                                    Text("Пароль", style = MaterialTheme.typography.labelSmall, color = Color(0xFF94A3B8))
+                                    TextButton(onClick = {{ showPasswordInDialog = !showPasswordInDialog }}) {{
+                                        Text(if (showPasswordInDialog) "Скрыть" else "Показать", color = NeonCyan)
+                                    }}
+                                }}
+                                Text(
+                                    text = if (showPasswordInDialog) activePayload.password else "•".repeat(activePayload.password.length.coerceIn(8, 20)),
+                                    fontWeight = FontWeight.Bold,
+                                    color = NeonCyan
+                                )
+                                Button(
+                                    onClick = {{
+                                        val cm = vaultContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        val clip = android.content.ClipData.newPlainText("Пароль", activePayload.password)
+                                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {{
+                                            clip.description.extras = android.os.PersistableBundle().apply {{
+                                                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                            }}
+                                        }}
+                                        cm.setPrimaryClip(clip)
+                                        android.widget.Toast.makeText(vaultContext, "Пароль скопирован", android.widget.Toast.LENGTH_SHORT).show()
+                                    }},
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {{
+                                    Text("Скопировать пароль")
+                                }}
+                            }}
+
+                            if (activePayload.note.isNotBlank()) {{
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1E293B)))
+                                Text("Заметка", style = MaterialTheme.typography.labelSmall, color = Color(0xFF94A3B8))
+                                Text(activePayload.note)
+                            }}
+                        }}
+                    }},
+                    confirmButton = {{
+                        TextButton(
+                            onClick = {{
+                                selectedEntryId = null
+                                selectedPayload = null
+                                isRenamingEntry = false
+                            }}
+                        ) {{
+                            Text("Закрыть")
+                        }}
+                    }},
+                    dismissButton = {{
+                        TextButton(
+                            onClick = {{
+                                pendingDeleteId = activeEntryId
+                                pendingDeleteTitle = activeTitle
+                            }}
+                        ) {{
+                            Text("Удалить", color = Color(0xFFFF6B6B), fontWeight = FontWeight.Bold)
+                        }}
+                    }}
+                )
+            }}
+
+            val deleteId = pendingDeleteId
+            if (deleteId != null) {{
+                AlertDialog(
+                    onDismissRequest = {{ pendingDeleteId = null }},
+                    title = {{ Text("Удалить запись?") }},
+                    text = {{ Text("Запись «$pendingDeleteTitle» будет удалена без возможности восстановления.") }},
+                    confirmButton = {{
+                        TextButton(
+                            onClick = {{
+                                val targetId = deleteId
+                                pendingDeleteId = null
+                                if (selectedEntryId == targetId) {{
+                                    selectedEntryId = null
+                                    selectedPayload = null
+                                    isRenamingEntry = false
+                                }}
+                                vaultScope.launch(Dispatchers.IO) {{
+                                    runCatching {{ {dao_accessor_fqn}.deleteById(targetId) }}
+                                    withContext(Dispatchers.Main) {{
+                                        deletedEntryIds = deletedEntryIds + targetId
+                                        updatedPayloads = updatedPayloads - targetId
+                                        {entries_delete_mem}
+                                        android.widget.Toast.makeText(vaultContext, "Запись удалена", android.widget.Toast.LENGTH_SHORT).show()
+                                    }}
+                                }}
+                            }}
+                        ) {{
+                            Text("Удалить", color = Color(0xFFFF6B6B), fontWeight = FontWeight.Bold)
+                        }}
+                    }},
+                    dismissButton = {{
+                        TextButton(onClick = {{ pendingDeleteId = null }}) {{
+                            Text("Отмена")
+                        }}
+                    }}
+                )
+            }}''')
+
+          app_code = app_code.replace(old_entries_block, new_entries_block, 1)
 
           app_code = app_code.replace("UsernameStyle.CYBERPUNK", "UsernameStyle.PERSONAL")
 
@@ -806,9 +1340,9 @@ jobs:
               )
 
           if not chip_row_pattern.search(app_code):
-              raise RuntimeError("Username style chip row was not found in CryptonexApp.kt")
+              raise RuntimeError("Username style chip row was not found in UI source")
 
-          new_chip_row = textwrap.dedent('''
+          new_chip_row = textwrap.dedent('''\
           Row(
               modifier = Modifier
                   .fillMaxWidth()
@@ -823,16 +1357,15 @@ jobs:
                       label = { Text(styleItem) }
                   )
               }
-          }
-                    ''').strip()
+          }''').strip()
 
           app_code, replaced_count = chip_row_pattern.subn(new_chip_row, app_code, count=1)
           if replaced_count != 1:
-              raise RuntimeError("Failed to update UsernameStyle chip row in CryptonexApp.kt")
+              raise RuntimeError("Failed to update UsernameStyle chip row in UI source")
 
           with open(app_path, "w", encoding="utf-8") as f:
               f.write(app_code)
-          print("Successfully updated Generators.kt & CryptonexApp.kt")
+          print("Successfully updated Generators.kt, Vault DAO/DB & UI")
           PYEOF
 
       - name: Set up JDK 17
@@ -1012,7 +1545,7 @@ jobs:
             --pct-appswitch 0 \
             --throttle 100 \
             -s 150 \
-            -v 150 150 \
+            -v 150 \
             > test-results/monkey.log 2>&1
           MONKEY_EXIT=$?
           set -e
