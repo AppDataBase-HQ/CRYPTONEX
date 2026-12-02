@@ -690,11 +690,17 @@ jobs:
           }
           ''').strip()
 
+          # Kotlin imports must precede all top-level declarations, including UsernameStyle.
+          import_line = "import java.security.SecureRandom"
+          body_without_import = kotlin_body
+          if body_without_import.startswith(import_line):
+              body_without_import = body_without_import[len(import_line):].lstrip("\n")
+
           with open(gen_path, "w", encoding="utf-8") as f:
+              f.write(pkg_line + "\n\n" + import_line + "\n\n")
               if include_enum_in_generators:
-                  f.write(pkg_line + "\n\n" + enum_block + "\n\n" + kotlin_body + "\n")
-              else:
-                  f.write(pkg_line + "\n\n" + kotlin_body + "\n")
+                  f.write(enum_block + "\n\n")
+              f.write(body_without_import + "\n")
 
           # Sanity-check: ensure enum class UsernameStyle is declared in exactly ONE Kotlin file
           final_enum_files = [
