@@ -10,7 +10,7 @@
 
 ### 📥 Скачать для Android (APK)
 
-👉 **[СКАЧАТЬ CRYPTONEX v1.0.0 — APK](https://github.com/AppDataBase-HQ/CRYPTONEX/releases/download/v1.0.0/app-debug.apk)**
+👉 **[СКАЧАТЬ CRYPTONEX v1.0.0 — APK](https://github.com/AppDataBase-HQ/CRYPTONEX/releases/download/v1.0.33/app-debug.apk)**
 
 Все доступные сборки и история обновлений находятся в разделе [Releases](https://github.com/AppDataBase-HQ/CRYPTONEX/releases).
 
