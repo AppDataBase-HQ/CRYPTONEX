@@ -90,7 +90,7 @@ jobs:
           echo "Detected project root: $PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Patch dependencies, themes, launcher icon, Username Generator, and Vault UI
+      - name: Patch dependencies, themes, launcher icon, Username Generator, Vault UI, and Cainari-Factory branding
         shell: bash
         run: |
           set -euo pipefail
@@ -1366,6 +1366,140 @@ jobs:
           with open(app_path, "w", encoding="utf-8") as f:
               f.write(app_code)
           print("Successfully updated Generators.kt, Vault DAO/DB & UI")
+
+          # 9. Rebrand UI strings, XML resources, assets, and Gradle metadata from AppDataBase* to Cainari-Factory
+          #    Strictly preserves Kotlin/Java identifiers (e.g. Room's `AppDatabase` class), DB filenames, and package IDs.
+          brand_target = "Cainari-Factory"
+          brand_re = re.compile(r'(?i)\bapp[\s-]*data[\s-]*base(?:[\s_-]*hq)?\b')
+          brand_replacements = 0
+          brand_touched_files = []
+
+          def replace_brand_in_text(text):
+              return brand_re.subn(brand_target, text)
+
+          # 9a. Kotlin / Java string literals only (skips comments and code identifiers)
+          kt_token_re = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"')
+          for code_ext in ("*.kt", "*.java"):
+              for fpath in sorted(glob.glob(os.path.join(src_main, "**", code_ext), recursive=True)):
+                  with open(fpath, "r", encoding="utf-8") as f:
+                      orig = f.read()
+                  if not brand_re.search(orig):
+                      continue
+
+                  file_hits = 0
+
+                  def _sub_token(m):
+                      nonlocal file_hits
+                      tok = m.group(0)
+                      if not tok.startswith('"'):
+                          return tok
+                      is_triple = tok.startswith('"""')
+                      inner = tok[3:-3] if is_triple else tok[1:-1]
+                      inner_low = inner.strip().lower()
+                      # Preserve SQLite DB file names, Room table names, and Android/Java package IDs
+                      if inner_low.endswith(".db") or inner_low in ("appdatabase", "app_database"):
+                          return tok
+                      if re.match(r'^(?:com|org|net|io)\.[a-z0-9_.]+$', inner_low):
+                          return tok
+                      before = orig[max(0, m.start() - 120):m.start()]
+                      if "databaseBuilder" in before or "tableName" in before:
+                          return tok
+                      new_inner, cnt = replace_brand_in_text(inner)
+                      if cnt > 0:
+                          file_hits += cnt
+                          return ('"""' + new_inner + '"""') if is_triple else ('"' + new_inner + '"')
+                      return tok
+
+                  updated = kt_token_re.sub(_sub_token, orig)
+                  if file_hits > 0:
+                      with open(fpath, "w", encoding="utf-8") as f:
+                          f.write(updated)
+                      brand_replacements += file_hits
+                      brand_touched_files.append((fpath, file_hits))
+
+          # 9b. XML resources & AndroidManifest (text nodes and user-facing attributes only)
+          xml_ui_attr_re = re.compile(
+              r'(\bandroid:(?:text|hint|label|title|summary|contentDescription)\s*=\s*")([^"]*)(")'
+          )
+          xml_text_node_re = re.compile(r'(>)([^<>]+)(<)')
+          xml_files = sorted(glob.glob(os.path.join(res_dir, "**", "*.xml"), recursive=True))
+          if os.path.exists(manifest_path):
+              xml_files.append(manifest_path)
+
+          for fpath in xml_files:
+              with open(fpath, "r", encoding="utf-8") as f:
+                  orig = f.read()
+              if not brand_re.search(orig):
+                  continue
+
+              file_hits = 0
+
+              def _sub_xml_attr(m):
+                  nonlocal file_hits
+                  val, cnt = replace_brand_in_text(m.group(2))
+                  if cnt > 0:
+                      file_hits += cnt
+                      return m.group(1) + val + m.group(3)
+                  return m.group(0)
+
+              def _sub_xml_node(m):
+                  nonlocal file_hits
+                  val, cnt = replace_brand_in_text(m.group(2))
+                  if cnt > 0:
+                      file_hits += cnt
+                      return m.group(1) + val + m.group(3)
+                  return m.group(0)
+
+              updated = xml_ui_attr_re.sub(_sub_xml_attr, orig)
+              updated = xml_text_node_re.sub(_sub_xml_node, updated)
+              if file_hits > 0:
+                  with open(fpath, "w", encoding="utf-8") as f:
+                      f.write(updated)
+                  brand_replacements += file_hits
+                  brand_touched_files.append((fpath, file_hits))
+
+          # 9c. Assets (HTML/JS/CSS/JSON/TXT/MD if present)
+          assets_dir = os.path.join(src_main, "assets")
+          if os.path.isdir(assets_dir):
+              for fpath in sorted(glob.glob(os.path.join(assets_dir, "**", "*"), recursive=True)):
+                  if not os.path.isfile(fpath):
+                      continue
+                  if not fpath.lower().endswith((".html", ".htm", ".js", ".css", ".json", ".txt", ".md")):
+                      continue
+                  with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                      orig = f.read()
+                  updated, cnt = replace_brand_in_text(orig)
+                  if cnt > 0:
+                      with open(fpath, "w", encoding="utf-8") as f:
+                          f.write(updated)
+                      brand_replacements += cnt
+                      brand_touched_files.append((fpath, cnt))
+
+          # 9d. Gradle resValue / buildConfigField strings (keeps applicationId & namespace intact)
+          for gradle_name in ("build.gradle.kts", "build.gradle"):
+              gpath = os.path.join(app_dir, gradle_name)
+              if not os.path.exists(gpath):
+                  continue
+              with open(gpath, "r", encoding="utf-8") as f:
+                  orig = f.read()
+              if not brand_re.search(orig):
+                  continue
+              file_hits = 0
+              new_lines = []
+              for line in orig.splitlines(keepends=True):
+                  if ("resValue" in line or "buildConfigField" in line) and brand_re.search(line):
+                      line, cnt = replace_brand_in_text(line)
+                      file_hits += cnt
+                  new_lines.append(line)
+              if file_hits > 0:
+                  with open(gpath, "w", encoding="utf-8") as f:
+                      f.write("".join(new_lines))
+                  brand_replacements += file_hits
+                  brand_touched_files.append((gpath, file_hits))
+
+          print(f"Rebrand to {brand_target}: {brand_replacements} replacement(s) across {len(brand_touched_files)} file(s)")
+          for bf, bc in brand_touched_files:
+              print(f"  - {bf}: {bc} replacement(s)")
           PYEOF
 
       - name: Set up JDK 17
@@ -1645,7 +1779,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}-debug
-          name: CRYPTONEX Debug Build v1.0.${{ github.run_number }}
+          name: CRYPTONEX — Cainari-Factory (Debug Build v1.0.${{ github.run_number }})
           prerelease: true
           files: verified-apk/*.apk
           fail_on_unmatched_files: true
