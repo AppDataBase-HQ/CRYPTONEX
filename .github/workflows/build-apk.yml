@@ -692,6 +692,18 @@ jobs:
                   "au", "ca", "br", "mx", "sg", "nz", "ie", "ua", "kz", "box", "mail", "post"
               )
 
+              private val kidsBooks = listOf(
+                  "harrypotter", "lordoftherings", "snowqueen", "thehobbit", "narnia", "littleprince", "wonderland", "peterpan", "winniethepooh", "junglebook",
+                  "treasureisland", "wizardofoz", "pinocchio", "buratino", "cinderella", "snowwhite", "sleepingbeauty", "rapunzel", "littlemermaid", "uglyduckling",
+                  "thumbelina", "pussinboots", "redridinghood", "hanselandgretel", "goldilocks", "jackbeanstalk", "piedpiper", "nutcracker", "aladdin", "sinbad",
+                  "alibaba", "mowgli", "bambi", "dumbo", "marypoppins", "paddington", "pippi", "karlsson", "moominvalley", "matilda",
+                  "willywonka", "jamesgiantpeach", "fantasticmrfox", "thebfg", "tomsawyer", "huckfinn", "gulliver", "robinsoncrusoe", "olivertwist", "heidi",
+                  "pollyanna", "secretgarden", "littleprincess", "littlewomen", "annegreen", "blackbeauty", "whitefang", "callofthewild", "charlotteweb", "stuartlittle",
+                  "windinwillows", "peterrabbit", "velveteenrabbit", "gruffalo", "catinthehat", "thelorax", "thegrinch", "horton", "goodnightmoon", "caterpillar",
+                  "wildthings", "polarexpress", "jumanji", "coraline", "neverending", "earthsea", "goldencompass", "percyjackson", "eragon", "artemisfowl",
+                  "spiderwick", "inkheart", "redwall", "silverwing", "warriorcats", "wingsoffire", "howlscastle", "kikidelivery", "totoro", "spiritedaway",
+                  "cheburashka", "neznaika", "chipollino", "aibolit", "moydodyr", "kolobok", "morozko", "firebird", "humpbackedhorse", "emeraldworld"
+              )
               private val kidsA = listOf(
                   "panda", "fox", "tiger", "lion", "bear", "wolf", "bunny", "kitty", "puppy",
                   "dino", "dragon", "unicorn", "koala", "owl", "falcon", "dolphin", "shark",
@@ -822,7 +834,7 @@ jobs:
                       UsernameStyle.BUSINESS -> Triple(businessA, businessB, listOf(".", ""))
                       UsernameStyle.SOCIAL -> Triple(socialA, socialB, listOf(".", ""))
                       UsernameStyle.MAIL -> Triple(mailA, mailB, listOf(".", ""))
-                      UsernameStyle.KIDS -> Triple(kidsA, kidsB, listOf(".", ""))
+                      UsernameStyle.KIDS -> Triple(kidsBooks + kidsA, kidsB, listOf(".", ""))
                       UsernameStyle.ADULT -> Triple(adultA, adultB, listOf(".", ""))
                   }
               }
@@ -1745,7 +1757,7 @@ jobs:
           retention-days: 14
 
   release:
-    name: Publish Debug Pre-Release
+    name: Publish Release
     needs: build_and_test
     runs-on: ubuntu-latest
 
@@ -1770,15 +1782,16 @@ jobs:
             exit 1
           fi
 
-          echo "Ready to publish debug pre-release: $APK"
+          echo "Ready to publish release: $APK"
           ls -lh "$APK"
 
-      - name: Publish debug APK to GitHub Releases (Pre-release)
+      - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}-debug
-          name: CRYPTONEX — Cainari-Factory (Debug Build v1.0.${{ github.run_number }})
-          prerelease: true
+          tag_name: v1.0.${{ github.run_number }}
+          name: CRYPTONEX — Cainari-Factory v1.0.${{ github.run_number }}
+          prerelease: false
+          make_latest: true
           files: verified-apk/*.apk
           fail_on_unmatched_files: true
           generate_release_notes: true
