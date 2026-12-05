@@ -149,6 +149,87 @@ jobs:
                   i += 1
               raise RuntimeError("Matching closing brace not found")
 
+          def find_paren_close(code, start_idx):
+              open_idx = code.find("(", start_idx)
+              if open_idx == -1:
+                  return -1
+              depth = 0
+              in_str = False
+              in_triple = False
+              in_char = False
+              in_line_comment = False
+              in_block_comment = False
+              escape = False
+              i = open_idx
+              n = len(code)
+              while i < n:
+                  ch = code[i]
+                  nxt = code[i + 1] if i + 1 < n else ""
+                  if in_line_comment:
+                      if ch == "\n":
+                          in_line_comment = False
+                  elif in_block_comment:
+                      if ch == "*" and nxt == "/":
+                          in_block_comment = False
+                          i += 1
+                  elif in_triple:
+                      if code[i:i + 3] == '"""':
+                          in_triple = False
+                          i += 2
+                  elif escape:
+                      escape = False
+                  elif ch == "\\" and (in_str or in_char):
+                      escape = True
+                  elif not in_str and not in_char and ch == "/" and nxt == "/":
+                      in_line_comment = True
+                      i += 1
+                  elif not in_str and not in_char and ch == "/" and nxt == "*":
+                      in_block_comment = True
+                      i += 1
+                  elif not in_str and not in_char and code[i:i + 3] == '"""':
+                      in_triple = True
+                      i += 2
+                  elif ch == '"' and not in_char:
+                      in_str = not in_str
+                  elif ch == "'" and not in_str:
+                      in_char = not in_char
+                  elif not in_str and not in_char:
+                      if ch == "(":
+                          depth += 1
+                      elif ch == ")":
+                          depth -= 1
+                          if depth == 0:
+                              return i
+                  i += 1
+              return -1
+
+          def extract_first_arg(args_str):
+              depth_p = 0
+              depth_b = 0
+              in_str = False
+              escape = False
+              for idx, ch in enumerate(args_str):
+                  if escape:
+                      escape = False
+                  elif ch == "\\" and in_str:
+                      escape = True
+                  elif ch == '"':
+                      in_str = not in_str
+                  elif not in_str:
+                      if ch == "(":
+                          depth_p += 1
+                      elif ch == ")":
+                          depth_p -= 1
+                      elif ch == "{":
+                          depth_b += 1
+                      elif ch == "}":
+                          depth_b -= 1
+                      elif ch == "," and depth_p == 0 and depth_b == 0:
+                          first = args_str[:idx].strip()
+                          return re.sub(r'^text\s*=\s*', '', first)
+              first = args_str.strip()
+              return re.sub(r'^text\s*=\s*', '', first)
+
           def ensure_imports(kt_code, imports_list):
               lines = kt_code.splitlines()
               pkg_idx = next((i for i, l in enumerate(lines) if l.startswith("package ")), None)
@@ -1506,7 +1587,143 @@ jobs:
                   brand_replacements += file_hits
                   brand_touched_files.append((gpath, file_hits))
 
-          print(f"Rebrand to {brand_target}: {brand_replacements} replacement(s) across {len(brand_touched_files)} file(s)")
+          # 9e. Unify signature brand footer to match SaveBox ("© 2026 Istratii • Cainari-Factory", centered, cyan brand)
+          def build_signature_footer_kt(indent, disclaimer_expr=None):
+              lines = [
+                  f"{indent}androidx.compose.foundation.layout.Column(",
+                  f"{indent}    modifier = androidx.compose.ui.Modifier",
+                  f"{indent}        .fillMaxWidth()",
+                  f"{indent}        .padding(horizontal = 16.dp, vertical = 12.dp),",
+                  f"{indent}    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally",
+                  f"{indent}) {{",
+                  f"{indent}    androidx.compose.foundation.layout.Box(",
+                  f"{indent}        modifier = androidx.compose.ui.Modifier",
+                  f"{indent}            .fillMaxWidth()",
+                  f"{indent}            .height(1.dp)",
+                  f"{indent}            .background(androidx.compose.ui.graphics.Color(0xFF1E293B))",
+                  f"{indent}    )",
+                  f"{indent}    androidx.compose.material3.Text(",
+                  f"{indent}        text = androidx.compose.ui.text.buildAnnotatedString {{",
+                  f"{indent}            pushStyle(",
+                  f"{indent}                androidx.compose.ui.text.SpanStyle(",
+                  f"{indent}                    color = androidx.compose.ui.graphics.Color(0xFFE2E8F0),",
+                  f"{indent}                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold",
+                  f"{indent}                )",
+                  f"{indent}            )",
+                  f'{indent}            append("© 2026 Istratii • ")',
+                  f"{indent}            pop()",
+                  f"{indent}            pushStyle(",
+                  f"{indent}                androidx.compose.ui.text.SpanStyle(",
+                  f"{indent}                    color = androidx.compose.ui.graphics.Color(0xFF27D9FF),",
+                  f"{indent}                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold",
+                  f"{indent}                )",
+                  f"{indent}            )",
+                  f'{indent}            append("Cainari-Factory")',
+                  f"{indent}            pop()",
+                  f"{indent}        }},",
+                  f"{indent}        fontSize = 13.sp,",
+                  f"{indent}        textAlign = androidx.compose.ui.text.style.TextAlign.Center,",
+                  f"{indent}        modifier = androidx.compose.ui.Modifier.padding(top = 12.dp, bottom = 4.dp)",
+                  f"{indent}    )",
+              ]
+              if disclaimer_expr:
+                  lines.extend([
+                      f"{indent}    androidx.compose.material3.Text(",
+                      f"{indent}        text = {disclaimer_expr},",
+                      f"{indent}        color = androidx.compose.ui.graphics.Color(0xFF94A3B8),",
+                      f"{indent}        fontSize = 11.sp,",
+                      f"{indent}        lineHeight = 15.sp,",
+                      f"{indent}        textAlign = androidx.compose.ui.text.style.TextAlign.Center",
+                      f"{indent}    )",
+                  ])
+              lines.append(f"{indent}}}")
+              return "\n".join(lines)
+
+          footer_copyright_re = re.compile(
+              r'((?:©|\(c\))\s*20\d{2}\s+Istratii\s*[•·\-|]\s*)(?:CRYPTONEX|SaveBox|Totem|App[\s-]*Data[\s-]*Base(?:[\s_-]*HQ)?)',
+              re.IGNORECASE
+          )
+          footer_ui_total = 0
+
+          for fpath in sorted(glob.glob(os.path.join(src_main, "**", "*.kt"), recursive=True)):
+              with open(fpath, "r", encoding="utf-8") as f:
+                  orig = f.read()
+              if "Istratii" not in orig:
+                  continue
+
+              updated = orig
+              file_ui_patched = 0
+              search_pos = 0
+
+              while True:
+                  m = re.search(r'\bText\s*\(', updated[search_pos:])
+                  if not m:
+                      break
+                  call_start = search_pos + m.start()
+                  call_end = find_paren_close(updated, call_start)
+                  if call_end == -1:
+                      break
+                  call_body = updated[call_start:call_end + 1]
+
+                  if re.search(r'20\d{2}\s+Istratii', call_body):
+                      line_start = updated.rfind("\n", 0, call_start) + 1
+                      prefix_on_line = updated[line_start:call_start]
+                      if prefix_on_line.strip() == "":
+                          indent = prefix_on_line
+                          replace_start = line_start
+                      else:
+                          indent = ""
+                          replace_start = call_start
+
+                      inner_args = updated[updated.find("(", call_start) + 1:call_end]
+                      first_arg = extract_first_arg(inner_args)
+
+                      replace_end = call_end + 1
+                      disclaimer_expr = None
+
+                      nl_m = re.match(r'^"[^"]*Istratii[^"]*\\n([^"]+)"$', first_arg)
+                      if nl_m:
+                          disclaimer_expr = f'"{nl_m.group(1).strip()}"'
+                      else:
+                          tail = updated[replace_end:]
+                          next_m = re.match(r'([ \t\r\n;]*)(Text\s*\()', tail)
+                          if next_m:
+                              next_start = replace_end + len(next_m.group(1))
+                              next_end = find_paren_close(updated, next_start)
+                              if next_end != -1:
+                                  next_body = updated[next_start:next_end + 1]
+                                  if re.search(r'(?:локально|устройств|locally|device|dispozitiv|dispositivo|offlineNotice|disclaimer)', next_body, re.IGNORECASE):
+                                      next_inner = updated[updated.find("(", next_start) + 1:next_end]
+                                      disclaimer_expr = extract_first_arg(next_inner)
+                                      replace_end = next_end + 1
+
+                      replacement_kt = build_signature_footer_kt(indent, disclaimer_expr)
+                      updated = updated[:replace_start] + replacement_kt + updated[replace_end:]
+                      search_pos = replace_start + len(replacement_kt)
+                      file_ui_patched += 1
+                      footer_ui_total += 1
+                      continue
+
+                  search_pos = call_end + 1
+
+              updated, str_cnt = footer_copyright_re.subn(r'\g<1>Cainari-Factory', updated)
+              if file_ui_patched > 0 or str_cnt > 0:
+                  if file_ui_patched > 0:
+                      updated = ensure_imports(updated, [
+                          "androidx.compose.foundation.background",
+                          "androidx.compose.foundation.layout.fillMaxWidth",
+                          "androidx.compose.foundation.layout.height",
+                          "androidx.compose.foundation.layout.padding",
+                          "androidx.compose.ui.unit.dp",
+                          "androidx.compose.ui.unit.sp",
+                      ])
+                  with open(fpath, "w", encoding="utf-8") as f:
+                      f.write(updated)
+                  brand_replacements += file_ui_patched + str_cnt
+                  brand_touched_files.append((fpath, file_ui_patched + str_cnt))
+                  print(f"Unified signature footer in {fpath}: ui_blocks={file_ui_patched}, text_hits={str_cnt}")
+
+          print(f"Rebrand to {brand_target}: {brand_replacements} replacement(s) across {len(brand_touched_files)} file(s), styled footers={footer_ui_total}")
           for bf, bc in brand_touched_files:
               print(f"  - {bf}: {bc} replacement(s)")
           PYEOF
