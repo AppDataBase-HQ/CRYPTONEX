@@ -1454,9 +1454,6 @@ jobs:
                       f.write(updated)
                   brand_replacements += file_hits[0]
                   brand_touched_files.append((fpath, file_hits[0]))
-                      f.write(updated)
-                  brand_replacements += file_hits
-                  brand_touched_files.append((fpath, file_hits))
 
           # 9c. Assets (HTML/JS/CSS/JSON/TXT/MD if present)
           assets_dir = os.path.join(src_main, "assets")
@@ -1701,6 +1698,7 @@ jobs:
           chmod +x run_emulator_test.sh
 
       - name: Run Android Emulator (Dark Mode, Light Mode & Monkey Stress Test)
+        id: emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -1712,7 +1710,7 @@ jobs:
           script: ./run_emulator_test.sh
 
       - name: Check application crash logs across all stages
-        if: always()
+        if: always() && (steps.emulator.outcome == 'success' || steps.emulator.outcome == 'failure')
         shell: bash
         run: |
           set -euo pipefail
