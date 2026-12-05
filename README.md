@@ -1,24 +1,55 @@
-🔐 CRYPTONEX — генератор и хранилище паролей для Android
-CRYPTONEX — лёгкое офлайн-приложение от Cainari-Factory для Android, созданное для генерации, шифрования и локального хранения паролей, PIN-кодов и имён аккаунтов прямо на вашем устройстве.
-Никаких облачных серверов, рекламы, платных подписок и отправки данных в сеть. Только криптографическая защита, полный контроль над вашими записями и стильный тёмный неоновый интерфейс.
-📥 Скачать для Android (APK)
-👉 СКАЧАТЬ CRYPTONEX (APK)
-✨ Основные возможности
-￼ Генератор паролей: создание сложных паролей длиной от 8 до 64 символов с использованием криптографически безопасного генератора ⁠SecureRandom⁠. Поддерживаются заглавные и строчные буквы, цифры, специальные символы, автоматическое перемешивание, копирование в одно нажатие и исключение похожих символов (⁠O⁠, ⁠0⁠, ⁠I⁠, ⁠l⁠).
-￼ Генератор PIN-кодов: создание PIN-кодов длиной от 4 до 12 цифр с автоматической защитой от повторяющихся подряд цифр и слабых комбинаций.
-￼ Генератор имён аккаунтов (6 категорий): подбор уникальных логинов и никнеймов в формате, совместимом с Gmail и современными сервисами, в 6 стилях — Personal, Business, Social, Mail, Kids (включая 100 названий из известных детских книг и сказок) и Adult / Pro. Достаточно ввести свои ключевые слова, чтобы мгновенно получить готовые варианты.
-￼ Защищённое хранилище с полным управлением записями: сохранение имени записи, логина, email, пароля или PIN-кода и заметок. Поддерживаются просмотр и скрытие пароля, переименование записей, быстрое копирование (с защитой буфера обмена от показа в Android 13+) и безопасное удаление с подтверждением. Все записи шифруются локально с помощью Android Keystore, AES/GCM и Room Database — данные никогда не хранятся в открытом виде.
-￼ Биометрическая защита: доступ к сохранённым данным закрыт системным окном Android (⁠BiometricPrompt⁠) — вход осуществляется по отпечатку пальца, Face Unlock или системному PIN-коду устройства.
-￼ Резервное сохранение: экспорт резервного списка через стандартное системное окно Android в память телефона или выбранное вами хранилище, чтобы восстановить доступ при замене устройства.
-￼ Фирменное оформление Cainari-Factory: глубокий тёмный фон, контрастные карточки, неоново-голубые акценты, чёткая векторная иконка щита с замком и автоматическая проверка стабильности каждой сборки на эмуляторе Android.
-📲 Как установить CRYPTONEX на Android
-1. Нажмите на ссылку «СКАЧАТЬ CRYPTONEX (APK)» выше (откроется раздел Releases).
-2. В последнем релизе откройте блок Assets и скачайте файл ⁠app-debug.apk⁠.
-3. Откройте загруженный файл на устройстве Android.
-4. Если Android запросит разрешение на установку приложений из неизвестных источников, предоставьте его в настройках системы.
-5. Нажмите «Установить» и дождитесь завершения установки.
-После установки CRYPTONEX будет готов к использованию!
-🛡️ CRYPTONEX — безопасность без компромиссов
-Надёжные пароли, шифрование через Android Keystore + AES/GCM, биометрический замок и полная автономность — в одном приложении.
-Без интернета. Без рекламы. Без подписок. Только ваша защита.
-© 2026 Constantin Istratii • Cainari-Factory. Все права защищены.
+# 🔐 CRYPTONEX — Offline Password Generator & Vault for Android
+
+**CRYPTONEX** is a lightweight offline Android app by **Cainari-Factory**, built for generating, encrypting, and locally storing passwords, PIN codes, and account usernames directly on your device.
+
+No cloud servers, no ads, no paid subscriptions, and no network data transfer. Just cryptographic protection, full control over your entries, and a sleek dark neon interface.
+
+> **Create. Store. Protect.**
+
+---
+
+### 📥 Download for Android (APK)
+
+👉 **[DOWNLOAD CRYPTONEX (APK)](https://github.com/Cainari-Factory/CRYPTONEX/releases)**
+
+✅ **Tested & Verified:** All APK files have been tested in **Google Firebase Test Lab** and verified with automated Android emulator stability checks.
+
+---
+
+### ✨ Key Features
+
+* **Password Generator:** create strong passwords from 8 to 64 characters using the cryptographically secure `SecureRandom` generator. Supports uppercase and lowercase letters, digits, special symbols, automatic shuffling, one-tap copy, and excluding ambiguous characters (`O`, `0`, `I`, `l`).
+
+* **PIN Code Generator:** generate PIN codes from 4 to 12 digits with automatic protection against repeated consecutive digits and weak combinations.
+
+* **Username Generator (6 Categories):** create unique usernames and handles compatible with Gmail and modern platforms across 6 styles — **Personal**, **Business**, **Social**, **Mail**, **Kids** (including 100 titles from beloved children's books and fairy tales), and **Adult / Pro**. Simply enter your own keywords to get instant tailored suggestions.
+
+* **Encrypted Vault with Full Entry Management:** save entry name, username, email, password or PIN, and notes. Includes show/hide password, renaming entries, quick copy (with sensitive clipboard protection on Android 13+), and safe deletion with confirmation. All records are encrypted locally using **Android Keystore**, **AES/GCM**, and **Room Database** — your data is never stored in plain text.
+
+* **Biometric Protection:** access to saved records is locked behind the Android system prompt (`BiometricPrompt`) — unlock using fingerprint, Face Unlock, or your device PIN.
+
+* **Backup Export:** export a backup file through the standard Android system file picker to your phone storage or chosen location so you can keep access when switching devices.
+
+* **Signature Cainari-Factory Quality:** deep dark background, high-contrast cards, neon-cyan accents, a crisp vector shield-and-lock icon, and verified builds tested in **Google Firebase Test Lab** and Android emulator suites.
+
+---
+
+### 📲 How to Install CRYPTONEX on Android
+
+1. Tap the **“DOWNLOAD CRYPTONEX (APK)”** link above (opens the **Releases** page).
+2. In the latest release, open **Assets** and download `app-debug.apk`.
+3. Open the downloaded file on your Android device.
+4. If Android asks for permission to install apps from unknown sources, allow it in system settings.
+5. Tap **“Install”** and wait for the installation to finish.
+
+Once installed, CRYPTONEX is ready to use!
+
+---
+
+### 🛡️ CRYPTONEX — Security Without Compromise
+
+Strong passwords, Android Keystore + AES/GCM encryption, biometric lock, and complete offline autonomy — all in one app.
+
+**No internet. No ads. No subscriptions. Tested in Google Firebase Test Lab.**
+
+© 2026 Constantin Istratii • **Cainari-Factory**. All rights reserved.
