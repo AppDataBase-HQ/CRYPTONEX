@@ -1386,10 +1386,9 @@ jobs:
                   if not brand_re.search(orig):
                       continue
 
-                  file_hits = 0
+                  file_hits = [0]
 
                   def _sub_token(m):
-                      nonlocal file_hits
                       tok = m.group(0)
                       if not tok.startswith('"'):
                           return tok
@@ -1406,16 +1405,16 @@ jobs:
                           return tok
                       new_inner, cnt = replace_brand_in_text(inner)
                       if cnt > 0:
-                          file_hits += cnt
+                          file_hits[0] += cnt
                           return ('"""' + new_inner + '"""') if is_triple else ('"' + new_inner + '"')
                       return tok
 
                   updated = kt_token_re.sub(_sub_token, orig)
-                  if file_hits > 0:
+                  if file_hits[0] > 0:
                       with open(fpath, "w", encoding="utf-8") as f:
                           f.write(updated)
-                      brand_replacements += file_hits
-                      brand_touched_files.append((fpath, file_hits))
+                      brand_replacements += file_hits[0]
+                      brand_touched_files.append((fpath, file_hits[0]))
 
           # 9b. XML resources & AndroidManifest (text nodes and user-facing attributes only)
           xml_ui_attr_re = re.compile(
@@ -1432,28 +1431,29 @@ jobs:
               if not brand_re.search(orig):
                   continue
 
-              file_hits = 0
+              file_hits = [0]
 
               def _sub_xml_attr(m):
-                  nonlocal file_hits
                   val, cnt = replace_brand_in_text(m.group(2))
                   if cnt > 0:
-                      file_hits += cnt
+                      file_hits[0] += cnt
                       return m.group(1) + val + m.group(3)
                   return m.group(0)
 
               def _sub_xml_node(m):
-                  nonlocal file_hits
                   val, cnt = replace_brand_in_text(m.group(2))
                   if cnt > 0:
-                      file_hits += cnt
+                      file_hits[0] += cnt
                       return m.group(1) + val + m.group(3)
                   return m.group(0)
 
               updated = xml_ui_attr_re.sub(_sub_xml_attr, orig)
               updated = xml_text_node_re.sub(_sub_xml_node, updated)
-              if file_hits > 0:
+              if file_hits[0] > 0:
                   with open(fpath, "w", encoding="utf-8") as f:
+                      f.write(updated)
+                  brand_replacements += file_hits[0]
+                  brand_touched_files.append((fpath, file_hits[0]))
                       f.write(updated)
                   brand_replacements += file_hits
                   brand_touched_files.append((fpath, file_hits))
